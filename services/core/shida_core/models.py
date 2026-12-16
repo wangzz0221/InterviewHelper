@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 from pydantic.alias_generators import to_camel
 
 PROTOCOL_VERSION: Final = "1.0"
-SCHEMA_VERSION: Final = 4
+SCHEMA_VERSION: Final = 5
 CAPABILITIES = [
+    "visualSubmissions",
     "manualQuestions",
     "mockStream",
     "eventReplay",
@@ -39,6 +40,7 @@ class ErrorCode(StrEnum):
     INVALID_ARGUMENT = "INVALID_ARGUMENT"
     UNAUTHORIZED = "UNAUTHORIZED"
     CONFLICT = "CONFLICT"
+    MANUAL_BUSY = "MANUAL_BUSY"
     NOT_FOUND = "NOT_FOUND"
     SESSION_NOT_ACTIVE = "SESSION_NOT_ACTIVE"
     TASK_CANCELLED = "TASK_CANCELLED"
@@ -88,7 +90,7 @@ class RuntimeInfo(WireModel):
 
     protocol_version: Literal["1.0"] = PROTOCOL_VERSION
     service_epoch: str
-    schema_version: Literal[4] = SCHEMA_VERSION
+    schema_version: Literal[5] = SCHEMA_VERSION
     status: Literal["ready"] = "ready"
     capabilities: list[str] = Field(default_factory=lambda: CAPABILITIES.copy())
 
@@ -429,10 +431,40 @@ class EditPayload(AskPayload):
     question_id: Identifier
 
 
+class VisionProbe(WireModel):
+    """探测结果不携带请求、凭据或服务商原始响应。"""
+
+    ok: bool
+    message: str
+
+
+class VisualImage(WireModel):
+    """仅请求期可用的图像，不允许嵌入命令回执。"""
+
+    mime_type: Literal["image/png", "image/jpeg"]
+    data_base64: str = Field(repr=False, min_length=1)
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+
+
+class VisualSubmission(WireModel):
+    """一次提交一题，批次标识独立于网络请求标识。"""
+
+    command_id: Identifier
+    session_id: Identifier
+    batch_id: Identifier
+    grant_version: int = Field(gt=0)
+    note: str = Field(default="", max_length=2000)
+    code_language_override: str = Field(default="", max_length=64)
+    replace_running_manual: bool = False
+    images: list[VisualImage] = Field(min_length=1, max_length=4, repr=False)
+
+
 class RetryPayload(QuestionContext):
     """重答默认沿用当前修订最近一次的格式。"""
 
     question_id: Identifier
+    code_language: str | None = Field(default=None, max_length=64)
     content_format: ContentFormat | None = None
     mock: MockStream | None = Field(default_factory=MockStream)
 
@@ -681,6 +713,8 @@ class Answer(TaskInfo):
     """快照保留完整原文而非渲染结果。"""
 
     source_text: str
+    code_language: str = ""
+    language_source: Literal["", "problem", "oneshot", "package", "default"] = ""
 
 
 class QuestionVersion(WireModel):
@@ -689,6 +723,7 @@ class QuestionVersion(WireModel):
     question_version_id: str
     question_revision: int
     text: str
+    extracted_stem: str = ""
     answers: list[Answer]
 
 
@@ -696,6 +731,7 @@ class Question(WireModel):
     """问题计数只以问题标识为准。"""
 
     question_id: str
+    source_kind: Literal["text", "visual"] = "text"
     versions: list[QuestionVersion]
     parent_question_id: str | None = None
     kind: QuestionKind | None = None
@@ -786,7 +822,7 @@ class SnapshotRequired(WireModel):
 class EventBase(WireModel):
     """事件公共头，不把连接级提示误作已提交事件。"""
 
-    schema_version: Literal[4] = SCHEMA_VERSION
+    schema_version: Literal[5] = SCHEMA_VERSION
     service_epoch: str
     event_id: str
     session_id: str

@@ -2,6 +2,8 @@
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {app, BrowserWindow, globalShortcut, Menu, nativeImage, safeStorage, screen, Tray} from 'electron';
+import {CaptureCoordinator} from './captureCoordinator';
+import {targets, grabScreen, RegionSelectorWindow} from './regionSelector';
 import {CredentialVault} from './credentialVault';
 import {CoreSupervisor} from './coreSupervisor';
 import {HotkeyManager} from './hotkeyManager';
@@ -41,13 +43,44 @@ function run(): void {
   const core = new CoreSupervisor(value => {
     if (!contents.isDestroyed()) contents.send('core:health', value);
   }, vault);
-  const route = new SessionRoute(core);
+  const selector = new RegionSelectorWindow();
+  const capture = new CaptureCoordinator({
+    displays: targets, grab: grabScreen, select: target => selector.select(target),
+    closeSelector: () => selector.close(),
+    async permission(id) {
+      const [vision, session] = await Promise.all([core.vision.status(), core.snapshot(id)]);
+      if (session.status !== 'active') throw new Error('会话已结束');
+      const grant = session.grants.find(g => g.active && g.capability === 'vision_cloud');
+      const manualBusy = session.questions.some(q => q.triggerSource !== 'auto' &&
+        q.versions.at(-1)?.answers.at(-1)?.status === 'running');
+      return {configured: vision.configured, grant: grant?.grantVersion, manualBusy,
+        recipient: new URL(vision.baseUrl).host + ' (' + vision.model + ')'};
+    },
+    submit: batch => core.submitVisual(batch),
+    changed: state => {
+      if (!contents.isDestroyed()) contents.send('capture:changed', state);
+    },
+  });
+  screen.on('display-added', () => capture.displayChanged());
+  screen.on('display-removed', (_, display) => capture.displayChanged(display.id));
+  screen.on('display-metrics-changed', (_, display, metrics) => {
+    if (metrics.some(m => m !== 'workArea')) capture.displayChanged(display.id);
+  });
+  const route = new SessionRoute(core, id => {
+    capture.setSession(id);
+    const failed = keys.setSession(id ? action => { void capture.run(action); } : undefined);
+    if (failed.length) capture.clear('截图热键冲突 ' + failed.join('、'));
+  });
   const manager = new WindowManager(win, screen, state => {
+    capture.setVisible(state.visible && !state.stopped && !win.isMinimized());
     if (!contents.isDestroyed()) contents.send('window:changed', state);
   }, () => route.stop());
   windows = manager;
-  win.on('minimize', () => manager.stopPointerTracking());
-  win.on('restore', () => manager.syncPointerTracking());
+  win.on('minimize', () => { capture.setVisible(false); manager.stopPointerTracking(); });
+  win.on('restore', () => {
+    capture.setVisible(manager.snapshot().visible);
+    manager.syncPointerTracking();
+  });
   win.on('closed', () => manager.stopPointerTracking());
   const keys = new HotkeyManager(globalShortcut, action => manager.control(action));
   const bindings = keys.register();
@@ -72,7 +105,7 @@ function run(): void {
   contents.on('will-navigate', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   const html = join(__dirname, '../renderer/index.html');
-  registerIpc(contents, pathToFileURL(html).href, manager, bindings, core, route);
+  registerIpc(contents, pathToFileURL(html).href, manager, bindings, core, route, capture);
   manager.control('show');
   void win.loadFile(html);
   const coreDir = join(app.getAppPath(), '../../services/core');

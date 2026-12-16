@@ -104,8 +104,20 @@ def mount_management(app: FastAPI) -> None:
     async def configure_vision(request: Request) -> dict:
         """视觉凭据独立校验，不能回退到回答服务。"""
         config = await _body(request, LlmConfig)
-        core().providers.configure(Capability.VISION, config)
+        core().configure_vision(config)
         return await vision_status()
+
+    @app.post("/v1/providers/vision/probe")
+    async def probe_vision() -> dict:
+        """只返回固定错误分类，不回显图像或供应商响应。"""
+        vision = core().providers.model(Capability.VISION)
+        if not vision.status().configured:
+            return m.VisionProbe(ok=False, message="请先配置视觉模型").wire()
+        try:
+            await vision.probe_vision()
+        except GenerationError as exc:
+            return m.VisionProbe(ok=False, message=str(exc)).wire()
+        return m.VisionProbe(ok=True, message="视觉模型已接受图文请求").wire()
 
     @app.get("/v1/prompts")
     async def prompts() -> dict:

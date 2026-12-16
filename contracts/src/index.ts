@@ -1,6 +1,6 @@
 /** 拾答本地服务的线上类型。共享包不保存运行状态、密钥或网络连接。 */
 export const PROTOCOL_VERSION = '1.0';
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export type TriggerMode = 'auto' | 'semi' | 'manual';
 export type QuestionKind = 'intro' | 'project' | 'principle' | 'system_design' |
@@ -236,6 +236,7 @@ export enum ErrorCode {
   INVALID_ARGUMENT = 'INVALID_ARGUMENT',
   UNAUTHORIZED = 'UNAUTHORIZED',
   CONFLICT = 'CONFLICT',
+  MANUAL_BUSY = 'MANUAL_BUSY',
   NOT_FOUND = 'NOT_FOUND',
   SESSION_NOT_ACTIVE = 'SESSION_NOT_ACTIVE',
   TASK_CANCELLED = 'TASK_CANCELLED',
@@ -301,6 +302,7 @@ export interface EditPayload extends AskPayload {
 }
 
 export interface RetryPayload extends QuestionContext {
+  codeLanguage?: string;
   questionId: string;
   contentFormat?: `${ContentFormat}` | null;
   mock?: MockStream | null;
@@ -368,11 +370,32 @@ export interface TaskInfo {
   status: 'running' | `${TerminalStatus}`;
 }
 
+export interface VisionProbe {
+  ok: boolean;
+  message: string;
+}
+
+/** 只供主进程发往本地服务，不在预加载桥上导出。 */
+export interface VisualSubmission {
+  commandId: string;
+  sessionId: string;
+  batchId: string;
+  grantVersion: number;
+  replaceRunningManual?: boolean;
+  note?: string;
+  codeLanguageOverride?: string;
+  images: Array<{mimeType: 'image/png'|'image/jpeg'; dataBase64: string;
+    width: number; height: number}>;
+}
+
 export interface Answer extends TaskInfo {
+  codeLanguage?: string;
+  languageSource?: ''|'problem'|'oneshot'|'package'|'default';
   sourceText: string;
 }
 
 export interface QuestionVersion {
+  extractedStem?: string;
   questionVersionId: string;
   questionRevision: number;
   text: string;
@@ -380,6 +403,7 @@ export interface QuestionVersion {
 }
 
 export interface Question {
+  sourceKind?: 'text'|'visual';
   questionId: string;
   versions: QuestionVersion[];
   parentQuestionId?: string;

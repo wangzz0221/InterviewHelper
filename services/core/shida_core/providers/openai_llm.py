@@ -20,7 +20,12 @@ _PRESETS = {
     "qwen": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
     "custom": ("", ""),
 }
-Messages = list[dict[str, str]]
+Messages = list[dict[str, str]] | list[dict[str, object]]
+# 固定合成像素，探测绝不读取桌面或历史截图。
+PROBE_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+    "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
 
 
 class LlmConfig(m.WireModel):
@@ -295,6 +300,19 @@ class OpenAiCompatibleStreamAdapter:
             raise GenerationError("回答流连接失败或中途断开") from None
         except (ValueError, UnicodeError, RecursionError):
             raise GenerationError("回答流 UTF-8 或 JSON 格式无效") from None
+
+    def stream_multimodal(self, messages: Messages) -> AsyncGenerator[str, None]:
+        """图文共用一次请求与严格的流校验，时钟由独立视觉槽注入。"""
+        return self.stream(messages)
+
+    async def probe_vision(self) -> None:
+        """必须实际请求图文输入，纯文字探测不能证明端点接受图片。"""
+        await self.complete([{"role": "user", "content": [
+            {"type": "text", "text": "收到图片请只回复 OK"},
+            {"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + PROBE_PNG,
+            }},
+        ]}], max_tokens=16)
 
     async def complete(
         self,

@@ -75,7 +75,7 @@ describe('单业务窗口', () => {
       const {manager, win, cursor, getCursorScreenPoint} = fixture();
       manager.control('passThrough');
       for (const [layout, height] of [
-        ['normal', 42], ['workbench', 52], ['compact', 78], ['collapsed', 52],
+        ['normal', 42], ['workbench', 92], ['compact', 118], ['collapsed', 52],
       ] as const) {
         manager.control(layout);
         const {x, y, width} = win.getBounds();

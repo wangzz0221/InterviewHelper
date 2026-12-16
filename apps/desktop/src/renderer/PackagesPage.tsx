@@ -1,4 +1,5 @@
 /** 面试包编辑只提交完整版本，使用 Core 返回的新版本号，不自行推算修订。 */
+import {languages} from './CaptureBar';
 import {useEffect, useState} from 'react';
 import type {DocumentSummary, InterviewPackage, LlmProviderStatus, MatrixRow, ProjectCard} from '@shida/contracts';
 import {kinds, ModeSelect, useOperation} from './InterviewFields';
@@ -127,6 +128,11 @@ export function PackagesPage({prepare}: {prepare: (id: string) => void}) {
           {(['name', 'company', 'role', 'level'] as const).map((key, i) =>
             <label key={key}>{['包名称', '公司', '岗位', '级别'][i]}
               <input value={pkg[key]} onChange={e => patch({[key]: e.target.value})}/></label>)}
+          <label>默认代码语言<select value={pkg.codeLanguage}
+              onChange={e => patch({codeLanguage: e.target.value})}>
+            <option value="">未指定（Python 3）</option>
+            {languages.map(name => <option key={name}>{name}</option>)}
+          </select></label>
           <label>默认触发模式<ModeSelect label="默认触发模式" value={pkg.defaultTriggerMode}
               change={defaultTriggerMode => patch({defaultTriggerMode})}/></label>
         </div>

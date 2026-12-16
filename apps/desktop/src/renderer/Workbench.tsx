@@ -2,12 +2,13 @@
 import {modes, ModeSelect} from './InterviewFields';
 import type {CommandReceipt, Language, SessionInfo, Snapshot, TriggerMode} from '@shida/contracts';
 import {
-  Camera, ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
+  ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
   Mic, MicOff, PanelRightClose, RectangleHorizontal, ShieldAlert, Square,
 } from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import type {WindowState} from '../bridge';
 import {AppearanceControls, PassThroughControl, WindowBar} from './Appearance';
+import {CaptureBar} from './CaptureBar';
 import {QuestionPanel} from './QuestionPanel';
 import {project, trackActive, type ViewSnapshot} from './stream';
 import {TranscriptPanel} from './TranscriptPanel';
@@ -58,12 +59,6 @@ function CycleControls({interview, full}: {
 export function Toolbar({state, online, start, end, busy, mic, interview}: ToolbarProps) {
   const {control} = window.shida;
   const collapsed = state.layout === 'collapsed';
-  const [hint, setHint] = useState(false);
-  useEffect(() => {
-    if (!hint) return;
-    const timer = setTimeout(() => setHint(false), 2500);
-    return () => clearTimeout(timer);
-  }, [hint]);
 
   return <WindowBar state={state}>
     <div className="bar-info">
@@ -86,8 +81,6 @@ export function Toolbar({state, online, start, end, busy, mic, interview}: Toolb
       </select>}
       <AppearanceControls/>
     </div>
-    <button title="全屏截图" aria-label="全屏截图" onClick={() => setHint(true)}>
-      <Camera/><span>全屏截图</span></button>
     <button title="隐藏 · Ctrl+Shift+H" aria-label="隐藏" onClick={() => void control('hide')}>
       <EyeOff/><span>隐藏</span></button>
     <PassThroughControl enabled={state.passThrough}/>
@@ -111,8 +104,9 @@ export function Toolbar({state, online, start, end, busy, mic, interview}: Toolb
         onClick={() => void control('emergency')}><ShieldAlert/><span>紧急停止</span></button>
     {end && <button className="finish" title="结束面试" aria-label="结束面试"
         disabled={busy} onClick={end}><Square/><span>结束面试</span></button>}
-    {hint && <button role="status" className="hint" onClick={() => setHint(false)}>
-      截图功能将在 D4 开放，本次未取图</button>}
+    {interview && !collapsed && <CaptureBar sessionId={interview.session.sessionId}
+        passThrough={state.passThrough} manualBusy={interview.session.questions.some(q =>
+          q.triggerSource !== 'auto' && q.versions.at(-1)?.answers.at(-1)?.status === 'running')}/>}
   </WindowBar>;
 }
 
@@ -254,7 +248,7 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
         {!three && self}
         {wide && folded && <button onClick={() => setFolded(false)}><Maximize2/>展开本人栏</button>}
       </aside>
-      <QuestionPanel session={session} actions={actions} error={error || settingError || micError || audioWarning}/>
+      <QuestionPanel state={state} session={session} actions={actions} error={error || settingError || micError || audioWarning}/>
       {three && <aside>{self}
         <button onClick={() => setFolded(true)}><PanelRightClose/>收起本人栏</button>
       </aside>}

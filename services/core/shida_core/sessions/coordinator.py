@@ -9,13 +9,13 @@ from uuid import uuid4
 
 from shida_core import models as m
 from shida_core.audio.manager import TrackManager
-from shida_core.interview import scheduler
+from shida_core.interview import scheduler, visual
 from shida_core.interview.detector import Detection, QuestionDetector
 from shida_core.interview.generation import AnswerEngine
 from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.interview.translation import TranslationWorker
 from shida_core.packages.manager import PackageManager, correct_hotwords
-from shida_core.providers.openai_llm import OpenAiCompatibleStreamAdapter
+from shida_core.providers.openai_llm import LlmConfig, OpenAiCompatibleStreamAdapter
 from shida_core.providers.registry import Capability
 from shida_core.rag.library import Library
 from shida_core.sessions.detection import prepare
@@ -146,6 +146,7 @@ class SessionCoordinator:
             "parent_question_id",
             "one_shot_instruction",
             "segment_ids",
+            "code_language",
         ):
             if data["payload"].get(key) is None:
                 data["payload"].pop(key, None)
@@ -159,7 +160,7 @@ class SessionCoordinator:
         )
         return hashlib.sha256(canonical.encode()).hexdigest()
 
-    def _prior(self, cmd: m.Command, digest: str) -> m.CommandReceipt | None:
+    def _prior(self, cmd: m.Command | m.VisualSubmission, digest: str) -> m.CommandReceipt | None:
         """先去重再碰设备；正在等待尾句的标识同样禁止异参复用。"""
         prior = self.store.db.execute(
             "SELECT digest, receipt FROM command_receipts WHERE command_id=?",
@@ -184,6 +185,56 @@ class SessionCoordinator:
             if row and row[0] and row[0] != scheduler.request_mode(cmd.payload):
                 raise m.CommandError(m.ErrorCode.CONFLICT, "命令调度方式不一致")
         return saved
+
+    def configure_vision(self, config: LlmConfig) -> None:
+        """接收方指纹变化时先撤销授权，事务失败也不能暴露新端点。"""
+        prior = self.providers.model(Capability.VISION)
+        with self.store.transaction() as db:
+            candidate = self.providers.vision_candidate(config)
+            if (prior.base_url, prior.model) != (candidate.base_url, candidate.model):
+                db.execute(
+                    "UPDATE session_grants SET revoked_at=CURRENT_TIMESTAMP "
+                    "WHERE capability='vision_cloud' AND revoked_at IS NULL "
+                    "AND session_id IN (SELECT session_id FROM sessions WHERE status='active')"
+                )
+        self.providers.install_vision(candidate)
+
+    def receipt(self, command_id: str) -> m.CommandReceipt:
+        """回执保持原始提交号，不重放任何副作用。"""
+        row = self.store.db.execute(
+            "SELECT receipt FROM command_receipts WHERE command_id=?", (command_id,)
+        ).fetchone()
+        if not row:
+            raise m.CommandError(m.ErrorCode.NOT_FOUND, "命令回执不存在", 404)
+        return m.CommandReceipt.model_validate_json(row[0])
+
+    def submit_visual(self, batch: m.VisualSubmission) -> m.CommandReceipt:
+        """两重去重均在抢占之前完成，图像只通过提交后计划交给协程。"""
+        digest = hashlib.sha256(batch.model_dump_json().encode()).hexdigest()
+        sid = batch.session_id
+        with self.store.transaction() as db:
+            if prior := self._prior(batch, digest):
+                return prior
+            saved = db.execute(
+                "SELECT command_id FROM capture_submissions WHERE session_id=? AND batch_id=?",
+                (sid, batch.batch_id),
+            ).fetchone()
+            plan = None
+            if saved:
+                result = self.receipt(saved[0])
+            else:
+                task, plan = visual.accept(self._context(), batch)
+                result = m.CommandReceipt(
+                    command_id=batch.command_id, session_id=sid, result=task,
+                    committed_seq=self.store.info(sid).committed_seq,
+                )
+            db.execute(
+                "INSERT INTO command_receipts VALUES (?,?,?)",
+                (batch.command_id, digest, result.model_dump_json(by_alias=True)),
+            )
+        if plan:
+            self._apply(sid, plan)
+        return result
 
     def _validate_session(self, cmd: m.SessionCommand, drained: bool) -> None:
         """仅收尾命令在等待前检查游标，尾句本身也可能推进提交号。"""
@@ -320,7 +371,7 @@ class SessionCoordinator:
                     lambda binding, delta: self.publish(epoch, sid, binding, delta),
                 )
             elif plan.schedule_generation:
-                self.scheduler.schedule(task, self.answers.generate(epoch, sid, task))
+                self.scheduler.schedule(task, self.answers.generate(epoch, sid, task, plan.visual))
         self._notify()
 
     def publish(

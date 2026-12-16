@@ -1,7 +1,8 @@
 /** 单业务窗只接受自身顶层文档的请求；敏感异常不得通过 IPC 序列化。 */
 import {randomUUID} from 'node:crypto';
 import {BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
-import type {ManagementApi} from '../bridge';
+import type {CaptureCoordinator} from './captureCoordinator';
+import type {CaptureAction, DesktopApi, ManagementApi} from '../bridge';
 import {extensions, validId} from './management';
 import type {CommandEnvelope} from '@shida/contracts';
 import type {AsrInput, Binding, BusinessType, WindowAction} from '../bridge';
@@ -29,9 +30,16 @@ export class SessionRoute {
   private generation = 0;
   private pending?: Promise<void>;
 
-  constructor(private readonly core: CoreSupervisor) {}
+  constructor(private readonly core: CoreSupervisor,
+      private readonly sessionChanged: (id?: string) => void = () => {}) {}
+
+  activate(id: string): void {
+    this.active = id;
+    this.sessionChanged(id);
+  }
 
   async stop(): Promise<void> {
+    this.sessionChanged();
     ++this.generation;
     this.core.unsubscribeSession();
     const id = this.active;
@@ -62,7 +70,7 @@ export class SessionRoute {
         await this.cancel(receipt.sessionId);
         throw new Error('启动已中止');
       }
-      this.active = receipt.sessionId;
+      this.activate(receipt.sessionId);
       windows.started();
       return receipt;
     }
@@ -70,7 +78,13 @@ export class SessionRoute {
         (windows.snapshot().stopped || sessionId(command.sessionId) !== this.active)) {
       throw new Error('会话未激活');
     }
-    const receipt = await this.core.command(command);
+    if (command.type === 'Session.End') this.sessionChanged();
+    const receipt = await this.core.command(command).catch(error => {
+      if (command.type === 'Session.End' && generation === this.generation) {
+        this.sessionChanged(this.active);
+      }
+      throw error;
+    });
     if (command.type === 'Session.End' && generation === this.generation) {
       this.active = undefined;
       this.core.unsubscribeSession();
@@ -81,7 +95,7 @@ export class SessionRoute {
 }
 
 export function registerIpc(contents: WebContents, url: string, windows: WindowManager,
-    bindings: Binding[], core: CoreSupervisor, route: SessionRoute): void {
+    bindings: Binding[], core: CoreSupervisor, route: SessionRoute, capture?: CaptureCoordinator): void {
   function trusted(event: IpcMainInvokeEvent|IpcMainEvent): boolean {
     return event.sender === contents && event.senderFrame === contents.mainFrame &&
         event.senderFrame?.url === url;
@@ -94,12 +108,34 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
         return await run(value);
       } catch (error) {
         // 仅允许预定义的配置错误码穿过桥，禁止转发驱动、文件和请求的原始异常。
+        if (error instanceof Error && error.message === '原图已按隐私策略释放，请重新截图提交') throw error;
         if (error instanceof CredentialError) throw new Error(error.code);
         throw new Error('操作失败，请检查本机服务或刷新会话');
       }
     });
   }
 
+  handle('vision:status', () => core.vision.status());
+  handle<Parameters<DesktopApi['saveVisionConfig']>[0]>('vision:save', async input => {
+    capture?.clear();
+    return core.vision.save(input);
+  });
+  handle('vision:clear', () => { capture?.clear(); return core.vision.clear(); });
+  handle('vision:probe', () => core.probeVision());
+  handle('capture:state', () => capture?.state());
+  handle('capture:displays', () => capture?.displays());
+  handle<number>('capture:select', id => capture?.selectDisplay(id));
+  handle<CaptureAction>('capture:action', action => {
+    if (!['full', 'region', 'multi', 'send', 'undo', 'cancel', 'replace', 'release'].includes(action)) {
+      throw new Error('截图操作无效');
+    }
+    return capture?.run(action);
+  });
+  handle<Parameters<DesktopApi['codingWidth']>[0]>('window:coding', input => {
+    if (!route.active || windows.snapshot().stopped || !validId(input.questionId)) return;
+    if (input.restore === true) windows.restoreCodingWidth();
+    else windows.setCodingWidth(input.expand === true, input.questionId);
+  });
   handle('window:state', () => windows.snapshot());
   handle<WindowAction>('window:control', action => windows.control(action));
   // 仅接受本窗顶层工具条的命中状态，不允许渲染器指定任意屏幕坐标或区域。
@@ -188,11 +224,17 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
     const rows = await core.sessions();
     // 启动回执超时后仍可能已经落库；先让紧停能路由到实际会话，再交给界面显示。
     const active = rows.find(row => row.status === 'active');
-    if (active && !route.active && !windows.snapshot().stopped) route.active = active.sessionId;
+    if (active && !route.active && !windows.snapshot().stopped) route.activate(active.sessionId);
     return rows;
   });
   handle('core:snapshot', id => core.snapshot(sessionId(id)));
-  handle<CommandEnvelope<BusinessType>>('core:command', command => route.execute(command, windows));
+  handle<CommandEnvelope<BusinessType>>('core:command', command => {
+    if (command.type === 'Session.SetGrant' && command.payload.capability === 'vision_cloud' &&
+        !command.payload.enabled) {
+      capture?.clear();
+    }
+    return route.execute(command, windows);
+  });
   ipcMain.on('core:subscribe', (event, id: unknown) => {
     if (!trusted(event) || typeof id !== 'string' ||
         id !== route.active || windows.snapshot().stopped) return;

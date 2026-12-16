@@ -43,7 +43,7 @@
 /* 优先收起布局、截图等次要说明；默认宽度保留紧停、穿透和结束等高频操作文字。 */
 @media (max-width: 1480px) {
   .toolbar[data-layout=workbench] :is(.pass-note, .segments button span, .appearance label span,
-      button[aria-label="全屏截图"] span, button[aria-label="折叠"] span) { display: none; }
+      button[aria-label="折叠"] span) { display: none; }
   .toolbar[data-layout=workbench] button { padding-inline: 6px; gap: 4px; }
   .toolbar[data-layout=workbench] .bar-info { gap: 5px; }
 }

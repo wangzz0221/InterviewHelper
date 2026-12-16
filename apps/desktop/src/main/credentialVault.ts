@@ -333,7 +333,9 @@ export class ModelCredentials<I extends Input, S> extends SerialSlot {
       if (!this.store) throw new CredentialError('ASR_STORAGE_UNAVAILABLE');
       if (input) this.store.ensureAvailable();
       const previous = input ? await this.read() : await this.read().catch(() => undefined);
-      const empty: Saved = this.slot !== 'embedding' ?
+      const empty: Saved = this.slot === 'vision' ?
+          {preset: 'qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+            model: 'qwen2.5-vl-72b-instruct', apiKey: ''} : this.slot !== 'embedding' ?
           {preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: ''} :
           {mode: 'local', localModelDir: ''};
       const config = input ? normalize(this.slot, input, previous, directory) : empty;

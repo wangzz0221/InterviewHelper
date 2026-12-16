@@ -33,6 +33,7 @@ class PostCommit:
     start_track: m.TrackState | None = None
     start_mock: m.MockStream | None = None
     track_mock: bool = False
+    visual: m.VisualSubmission | None = field(default=None, repr=False)
     schedule_generation: bool = False
     register: m.TaskInfo | None = None
     reset_detection: Literal["none", "abort_pending", "reset"] = "none"

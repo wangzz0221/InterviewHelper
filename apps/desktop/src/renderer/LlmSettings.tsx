@@ -1,4 +1,4 @@
-/** 三种服务不共享输入或保存入口。密钥仅在原生密码框内暂存，发出命令时立即清空。 */
+/** 四种服务不共享输入或保存入口。密钥仅在原生密码框内暂存，发出命令时立即清空。 */
 import {useEffect, useRef, useState} from 'react';
 import type {
   EmbeddingProviderStatus, InterviewPackage, Language, LlmPreset, LlmProviderStatus, PromptLayers,
@@ -16,46 +16,53 @@ const presets = {
 export const providers = {deepseek: 'DeepSeek', qwen: '通义千问', custom: '自定义 HTTPS'};
 
 /** 显示保存后的配置，同一地址下改模型可沿用本槽密文。 */
-function Generation() {
+function Generation({vision = false}: {vision?: boolean}) {
+  const defaults = vision ? {...presets, qwen: {...presets.qwen, model: 'qwen2.5-vl-72b-instruct'}} : presets;
   const api = window.shida;
   const key = useRef<SecretKeyHandle>(null);
   const {run, busy, message} = useOperation();
   const [status, setStatus] = useState<LlmProviderStatus>();
-  const [draft, set] = useState<LlmInput>({preset: 'deepseek', ...presets.deepseek});
+  const [draft, set] = useState<LlmInput>(vision ?
+    {preset: 'qwen', ...defaults.qwen} : {preset: 'deepseek', ...defaults.deepseek});
   function load(next: LlmProviderStatus) {
     setStatus(next);
     const {preset, baseUrl, model, translationModel} = next;
     set({preset, baseUrl, model, translationModel});
   }
-  useEffect(() => { void run(async () => load(await api.llmStatus())); }, [api]);
-  return <article className="panel m3"><h2>回答生成服务</h2>
+  useEffect(() => { void run(async () => load(await (vision ? api.visionStatus() : api.llmStatus()))); }, [api, vision]);
+  return <article className="panel m3"><h2>{vision ? '视觉模型 · 截图解题' : '回答生成服务'}</h2>
+    {vision && <p>独立密钥。探测只发送 1×1 合成图，修改地址或模型后需重新授权。</p>}
     <small>{status?.configured ? providers[status.preset] + ' · ' + status.model + ' ' + status.maskedKey :
-      '未配置生成服务（仅支持转写与检索）'}</small>
+      vision ? '未配置视觉模型' : '未配置生成服务（仅支持转写与检索）'}</small>
     <fieldset disabled={busy}>
       <div className="fields">
-        <label>生成服务预设<select value={draft.preset} onChange={e => {
+        <label>{vision ? '视觉服务预设' : '生成服务预设'}<select value={draft.preset} onChange={e => {
           const preset = e.target.value as LlmPreset;
-          set({preset, ...presets[preset]});
-        }}>{Object.entries(providers).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
-        <label>生成 Base URL<input value={draft.baseUrl} onChange={e => {
+          set({preset, ...defaults[preset]});
+        }}>{Object.entries(providers).map(([id, name]) => <option value={id} key={id}>{vision && id !== 'custom' ? name + ' 视觉' : name}</option>)}</select></label>
+        <label>{vision ? '视觉 Base URL' : '生成 Base URL'}<input value={draft.baseUrl} onChange={e => {
           set({...draft, baseUrl: e.target.value});
         }}/></label>
-        <label>主模型 ID<input value={draft.model} onChange={e => set({...draft, model: e.target.value})}/></label>
-        <label>翻译模型 ID（可选）<input value={draft.translationModel ?? ''}
-            onChange={e => set({...draft, translationModel: e.target.value || undefined})}/></label>
-        <SecretKeyInput key={draft.preset + ':' + draft.baseUrl} ref={key} label="回答生成 API Key"
+        <label>{vision ? '视觉模型 ID' : '主模型 ID'}<input value={draft.model} onChange={e => set({...draft, model: e.target.value})}/></label>
+        {!vision && <label>翻译模型 ID（可选）<input value={draft.translationModel ?? ''}
+            onChange={e => set({...draft, translationModel: e.target.value || undefined})}/></label>}
+        <SecretKeyInput key={draft.preset + ':' + draft.baseUrl} ref={key} label={vision ? '视觉 API Key' : '回答生成 API Key'}
             maskedKey={status?.configured && draft.baseUrl === status.baseUrl &&
               draft.preset === status.preset ? status.maskedKey : undefined}/>
       </div>
       <div className="row">
         <button className="primary" onClick={() => void run(async () => {
-          load(await api.saveLlmConfig({...draft, apiKey: key.current?.take()})); return '回答服务已保存';
-        })}>保存回答服务</button>
+          const input = {...draft, apiKey: key.current?.take()};
+          load(await (vision ? api.saveVisionConfig(input) : api.saveLlmConfig(input)));
+          return vision ? '视觉模型已保存' : '回答服务已保存';
+        })}>{vision ? '保存视觉模型' : '保存回答服务'}</button>
         <button disabled={!status?.configured} onClick={() => void run(async () =>
-          (await api.probeLlm()).message)}>测试连通性</button>
+          (await (vision ? api.probeVision() : api.probeLlm())).message)}>
+          {vision ? '测试视觉连通性' : '测试连通性'}</button>
         <button onClick={() => void run(async () => {
-          key.current?.clear(); load(await api.clearLlmConfig()); return '已清除回答服务凭据';
-        })}>清除回答密钥</button>
+          key.current?.clear(); load(await (vision ? api.clearVisionConfig() : api.clearLlmConfig()));
+          return vision ? '已清除视觉模型凭据' : '已清除回答服务凭据';
+        })}>{vision ? '清除视觉密钥' : '清除回答密钥'}</button>
       </div>
     </fieldset>
     {message && <p role="status">{message}</p>}
@@ -172,5 +179,5 @@ function Preferences() {
 
 /** 配置读取故障按卡片隔离，不因单个凭据损坏而禁用其他服务。 */
 export function LlmSettings() {
-  return <><Generation/><Vectors/><Preferences/></>;
+  return <><Generation/><Generation vision/><Vectors/><Preferences/></>;
 }

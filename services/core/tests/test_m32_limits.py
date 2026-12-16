@@ -16,7 +16,8 @@ def test_limits(client: TestClient) -> None:
     assert client.post(path, headers={"Authorization": ""}, content=block * 2).status_code == 401
     assert client.post(path, content=block).status_code == 400
     assert client.post("/v1/library/documents", content=block * 2).status_code == 400
-    assert client.post("/v1/visual-submissions", content=block * 2).status_code == 404
+    assert client.post("/v1/visual-submissions", content=block * 2).status_code == 400
+    assert client.post("/v1/visual-submissions", content=block * 25).status_code == 413
 
     async def chunks() -> AsyncIterator[bytes]:
         yield block

@@ -53,3 +53,15 @@
   3. `cd D:\InterviewHelper; npm run build`
   4. `cd D:\InterviewHelper; npm test`
 - **安全核查**：零原图落盘/入日志/入渲染器、零 `dangerouslySetInnerHTML`、零 SQL 拼接、四槽位凭据严格隔离。
+
+
+## Task 4.6（M4.1 真机提速与交互/设置打磨）：JPEG 极速截图、连接池复用、零复述代码 Prompt、默认允许截图、原生剪贴板复制、选中字幕追问本题与六大供应商快速预设
+- **涉及路径**：
+  - `contracts/src/index.ts`、`contracts/protocol.json`、`contracts/tests/protocol.test.mjs`
+  - `packages/answer-view/src/AnswerView.tsx`、`packages/answer-view/test/`
+  - `services/core/shida_core/models.py`、`protocol.py`、`providers/openai_llm.py`、`providers/registry.py`、`interview/coding.py`、`interview/visual.py`、`interview/generation.py`、`interview/scheduler.py`、`sessions/coordinator.py`、`storage/db.py`
+  - `apps/desktop/src/bridge.ts`、`preload/index.ts`、`main/ipc.ts`、`main/index.ts`、`main/captureCoordinator.ts`、`main/regionSelector.ts`、`main/credentialVault.ts`
+  - `apps/desktop/src/renderer/LlmSettings.tsx`、`AsrSettings.tsx`、`Panels.tsx`、`CaptureBar.tsx`、`Workbench.tsx`、`TranscriptPanel.tsx`、`QuestionPanel.tsx`、`History.tsx`
+  - 测试套件更新与新增（`services/core/tests/test_m4_visual.py`、`apps/desktop/test/capture.test.ts`、`apps/desktop/test/m4.test.tsx`、`apps/desktop/test/m3.test.tsx`、`apps/desktop/test/credentials.test.ts`）
+- **交付要求**：
+  - 完整落实 [M4-spec.md](./M4-spec.md) §6 的全部 6 项改造，全仓 Python `pytest`、`npm run typecheck`、`npm run build`、`npm test` 顺序执行全部退出码 `0`。

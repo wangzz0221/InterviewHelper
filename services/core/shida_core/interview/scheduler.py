@@ -7,6 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 from shida_core import models as m
+from shida_core.interview import coding
 from shida_core.interview.detector import classify
 from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.prompts import layers
@@ -62,6 +63,7 @@ def finish(
     task: m.TaskInfo,
     status: m.TerminalStatus,
     error_message: str | None = None,
+    stem: str = "",
 ) -> m.TaskInfo:
     """仅运行中可转终态；旧引用即使迟到也不能重复发布终包。"""
     live.flush(task.task_id)
@@ -76,6 +78,7 @@ def finish(
         "UPDATE answer_versions SET status=?, error_message=? WHERE answer_version_id=?",
         (status, error_message, task.answer_version_id),
     )
+    coding.finalize(db, task.task_id, stem)
     result = lookup(db, session_id, task.task_id)
     append_event(db, epoch, session_id, "Answer.Finished", result.wire())
     return result
@@ -137,6 +140,8 @@ def submit(
     source: str = "manual",
     kind: m.QuestionKind | None = None,
     package: m.InterviewPackage | None = None,
+    visual: bool = False,
+    override: str = "",
 ) -> tuple[m.TaskInfo, list[str]]:
     """在命令事务中登记新版本和尝试，返回提交后才可停止的旧任务。"""
     sid = command.session_id
@@ -171,6 +176,10 @@ def submit(
         ).fetchone()
         if not previous:
             raise m.CommandError(m.ErrorCode.NOT_FOUND, "问题不存在", 404)
+        if previous["source_kind"] == "visual":
+            if isinstance(command, m.RetryCommand) and not previous["extracted_stem"]:
+                raise m.CommandError(m.ErrorCode.CONFLICT, coding.RECAPTURE)
+            visual = True
         revision = previous["question_revision"]
         if command.expected_version not in (None, revision):
             raise m.CommandError(m.ErrorCode.CONFLICT, "题目已修订，请刷新快照")
@@ -231,13 +240,44 @@ def submit(
                 )
     if not isinstance(command, m.RetryCommand):
         db.execute(
-            "INSERT INTO question_versions VALUES (?, ?, ?, ?)",
+            "INSERT INTO question_versions(question_version_id,question_id,"
+            "question_revision,text) VALUES (?, ?, ?, ?)",
             (version_id, qid, revision, command.payload.text),
         )
+    # 视觉追问可作为新题保留父链，继承题面但不继承图片和上次单次指令。
+    stem = ""
+    if payload.parent_question_id:
+        parent = db.execute(
+            "SELECT * FROM task_details WHERE question_id=? ORDER BY question_revision DESC LIMIT 1",
+            (payload.parent_question_id,),
+        ).fetchone()
+        if parent and parent["kind"] == "coding":
+            db.execute("UPDATE questions SET kind='coding' WHERE question_id=?", (qid,))
+        if parent and parent["source_kind"] == "visual":
+            if not parent["extracted_stem"]:
+                raise m.CommandError(m.ErrorCode.CONFLICT, coding.RECAPTURE)
+            visual = True
+            stem = parent["extracted_stem"]
+    if visual:
+        db.execute("UPDATE questions SET source_kind='visual',kind='coding' WHERE question_id=?", (qid,))
+        if isinstance(command, m.EditCommand):
+            stem = command.payload.text
+        if stem and not isinstance(command, m.RetryCommand):
+            db.execute("UPDATE question_versions SET extracted_stem=? WHERE question_version_id=?",
+                       (stem, version_id))
     aid, tid = uuid4().hex, uuid4().hex
-    prompt = layers.merge(
-        layers.read_layers(db), package.package_prompt if package else "", payload.one_shot_instruction or ""
-    )
+    row = db.execute(
+        "SELECT kind,text,extracted_stem FROM questions JOIN question_versions USING(question_id) "
+        "WHERE question_version_id=?", (version_id,)
+    ).fetchone()
+    # 代码题不复制个人偏好或岗位提示词，快照仅保留实际使用的补充说明。
+    instruction = payload.one_shot_instruction or ""
+    if row["kind"] == "coding":
+        prompt = {"oneShotInstruction": instruction}
+    else:
+        prompt = layers.merge(
+            layers.read_layers(db), package.package_prompt if package else "", instruction
+        )
     # 协议默认值不能区分省略 mock 和显式 {}。快照单独保留调度意图，
     # 不改变历史命令摘要，也不把此元数据作为提示词发给模型。
     prompt["requestMode"] = request_mode(payload)
@@ -253,10 +293,17 @@ def submit(
         ),
     )
     # 专稿直出、模拟及只登记请求均不经过外发队列。
-    row = db.execute(
-        "SELECT kind,text FROM questions JOIN question_versions USING(question_id) "
-        "WHERE question_version_id=?", (version_id,)
-    ).fetchone()
+    if row["kind"] == "coding":
+        if isinstance(command, m.RetryCommand):
+            override = command.payload.code_language or ""
+        target, reason = coding.resolve(
+            row["extracted_stem"] or row["text"], override,
+            payload.one_shot_instruction or "", package.code_language if package else "",
+        )
+        db.execute(
+            "UPDATE answer_versions SET code_language=?,language_source=? WHERE answer_version_id=?",
+            (target, reason, aid),
+        )
     draft = row["kind"] == "intro" and layers.introduction(row["text"], package)
     stage = "queued" if not draft and prompt["requestMode"] == "generate" else "none"
     db.execute(
@@ -283,6 +330,7 @@ def accept_frame(
     delta: str | None,
     status: m.TerminalStatus = m.TerminalStatus.COMPLETED,
     error: str | None = None,
+    stem: str = "",
 ) -> bool:
     """普通帧只比对内存坐标；终态与最后一段原文共同提交。"""
     if not live.matches(session_id, binding):
@@ -291,7 +339,7 @@ def accept_frame(
         live.append(binding.task_id, delta)
     else:
         with live.store.transaction() as db:
-            finish(live, db, epoch, session_id, binding, status, error)
+            finish(live, db, epoch, session_id, binding, status, error, stem)
         live.discard(binding.task_id)
     return True
 

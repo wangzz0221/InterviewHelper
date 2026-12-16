@@ -14,6 +14,7 @@ from shida_core.api.app import create_app
 @pytest.fixture(autouse=True)
 def isolated_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """每个用例及其子进程只解析临时模型根目录，绝不探测宿主模型。"""
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated-appdata"))
 
 

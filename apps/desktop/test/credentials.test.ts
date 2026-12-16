@@ -15,6 +15,7 @@ let dir: string;
 const secret = 'synthetic-local-test-1234';
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'shida-credentials-'));
+  vi.stubEnv('APPDATA', dir);
   vi.stubEnv('LOCALAPPDATA', dir);
 });
 afterEach(async () => {

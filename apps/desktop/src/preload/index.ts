@@ -9,6 +9,16 @@ function listen<T>(channel: string, callback: (data: T) => void): () => void {
 }
 
 const api: DesktopApi = {
+  visionStatus: () => ipcRenderer.invoke('vision:status'),
+  saveVisionConfig: input => ipcRenderer.invoke('vision:save', input),
+  clearVisionConfig: () => ipcRenderer.invoke('vision:clear'),
+  probeVision: () => ipcRenderer.invoke('vision:probe'),
+  captureState: () => ipcRenderer.invoke('capture:state'),
+  capture: action => ipcRenderer.invoke('capture:action', action),
+  displays: () => ipcRenderer.invoke('capture:displays'),
+  selectDisplay: id => ipcRenderer.invoke('capture:select', id),
+  onCapture: callback => listen('capture:changed', callback),
+  codingWidth: input => ipcRenderer.invoke('window:coding', input),
   windowState: () => ipcRenderer.invoke('window:state'),
   control: action => ipcRenderer.invoke('window:control', action),
   setInteractiveZone: inside => ipcRenderer.send('window:pointer-zone', inside),

@@ -21,7 +21,7 @@ const navigation = {
 };
 type Page = keyof typeof navigation;
 const upcoming = {
-  笔试: 'D4 · 截图练习代码题，查看解题思路与示例代码。',
+  笔试: '配置视觉模型后，在面试准备中选择目标显示器。进入工作台即可全屏、框选或连续截图。',
 };
 
 export function App() {
@@ -150,7 +150,7 @@ export function App() {
                 }}><Icon/>{name}</button>;
           })}
           <div className="spacer"/>
-          <small>拾答 M3 · 岗位与问答</small>
+          <small>拾答 M4 · 截图解题</small>
         </nav>
         <main>
           {notice && <div role="status" className="notice">{notice}
@@ -164,7 +164,7 @@ export function App() {
           {page === '面试包' && <PackagesPage key={epoch} prepare={prepare}/>}
           {page === '笔试' &&
             <section className="page"><h1>{page}</h1><div className="empty">
-              <h2>此功能尚未开放</h2><p>{upcoming[page]}</p>
+              <h2>截图解题</h2><p>{upcoming[page]}</p>
               <button className="primary" onClick={() => prepare()}>去面试准备</button>
             </div></section>}
         </main>

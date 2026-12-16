@@ -1,5 +1,6 @@
 /** 预检只陈述本场已实现的能力，不把占位轨道或保护请求描述成可用保障。 */
 import {LlmSettings, providers} from './LlmSettings';
+import {allowVision, DisplayPicker, useCapture} from './CaptureBar';
 import {ModeSelect, retrieval} from './InterviewFields';
 import type {InterviewPackage, EmbeddingProviderStatus, LlmProviderStatus, TriggerMode} from '@shida/contracts';
 import type {Preflight, RuntimeInfo, Snapshot} from '@shida/contracts';
@@ -12,7 +13,7 @@ import {AudioSetup, useAudioSetup, type TrackChoice} from './AudioSetup';
 
 function capabilities(values: string[]): string {
   const names: Record<string, string> = {
-    manualQuestions: '手动提问', eventReplay: '事件回放',
+    visualSubmissions: '截图解题', manualQuestions: '手动提问', eventReplay: '事件回放',
     dualTrackAsr: '双轨语音识别', interviewPackages: '岗位面试包', hybridRag: '混合检索',
     streamingLlm: '流式生成', promptLayers: '四级提示词', questionDetection: '自动判题',
     triggerModes: '三种触发模式', realtimeTranslation: '实时翻译',
@@ -32,6 +33,9 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
   const [packages, list] = useState<InterviewPackage[]>([]);
   const [packageId, select] = useState(initialPackageId);
   const [triggerMode, mode] = useState<TriggerMode>('auto');
+  const capture = useCapture();
+  const [vision, setVision] = useState<LlmProviderStatus>();
+  const [consent, allow] = useState(false);
   const [llm, service] = useState<LlmProviderStatus>();
   const [embedding, index] = useState<EmbeddingProviderStatus>();
   const [live, versions] = useState<string[]>([]);
@@ -44,6 +48,7 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
     if (!online) return;
     let valid = true;
     const api = window.shida;
+    void api.visionStatus().then(value => { if (valid) setVision(value); }).catch(() => {});
     void api.llmStatus().then(value => { if (valid) service(value); }).catch(() => {});
     void api.embeddingStatus().then(value => { if (valid) index(value); }).catch(() => {});
     void Promise.all([api.listPackages(), api.listDocuments()]).then(([rows, docs]) => {
@@ -69,7 +74,13 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
     try {
       if (start) {
         const receipt = await window.shida.command<'Session.Start'>({...command, type: 'Session.Start'});
-        onStart(receipt.result, audio.plan);
+        const session = receipt.result;
+        if (consent && vision?.configured) {
+          // 启动已成功，授权失败仍进入工作台，取图时再次提示。
+          const grant = await allowVision(session.sessionId).catch(() => undefined);
+          if (grant?.result.active) session.grants = [grant.result];
+        }
+        onStart(session, audio.plan);
       } else {
         if (!await audio.refresh()) {
           setCheck(undefined);
@@ -110,6 +121,13 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
             </select></label>
             <label>本场问答模式<ModeSelect value={triggerMode} disabled={loading || busy}
                 change={value => { mode(value); setCheck(undefined); }}/></label>
+            <label>截图目标屏<DisplayPicker {...capture} detailed/></label>
+            <label className="check"><input type="checkbox" checked={consent}
+                disabled={busy || !vision?.configured} onChange={e => allow(e.target.checked)}/>
+              本场允许截图外发至视觉模型
+            </label>
+            <small>{vision?.configured ? new URL(vision.baseUrl).host + ' (' + vision.model + ')' :
+              '未配置视觉模型，请前往设置'}</small>
             <p>{llm?.configured ? providers[llm.preset] + ' (' + llm.model + ')' :
               llm ? '未配置生成服务（仅支持转写与检索）' : '生成服务状态待确认'}</p>
             {!packageId && live.length > 0 && <label className="check">

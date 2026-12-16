@@ -34,8 +34,10 @@ export function useQuestionActions(sessionId: string, disabled: boolean) {
       }
       if (command.type === 'Question.Edit') setEdit(undefined);
       return true;
-    } catch {
-      setFailure('未确认操作结果，请核对会话状态后再试。');
+    } catch (error) {
+      const released = '原图已按隐私策略释放，请重新截图提交';
+      setFailure(error instanceof Error && error.message.includes(released) ?
+        released : '未确认操作结果，请核对会话状态后再试。');
       return false;
     } finally {
       setBusy(false);

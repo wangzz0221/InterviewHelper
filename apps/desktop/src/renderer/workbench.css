@@ -1,6 +1,26 @@
 /* 工具栏不随回答滚动。窄窗改用带名称和提示的图标按钮，保留全部入口。 */
 .toolbar { padding: 0 14px; gap: 6px; }
 .bar-info { flex: 1; }
+/* 截图行始终在主进程 BAR_HEIGHT 内，穿透模式的屏幕切换不弹出下拉菜单。 */
+.toolbar[data-layout=workbench] { flex-wrap: wrap; gap: 0 6px; }
+.capture-bar {
+  flex: 0 0 100%; min-width: 0; height: 38px; display: flex; align-items: center;
+  gap: 6px; border-top: 1px solid var(--line); app-region: no-drag; white-space: nowrap;
+}
+.capture-bar strong, .coding-controls strong { color: var(--blue); }
+.capture-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.capture-note.recipient {
+  max-height: 36px; line-height: 17px; white-space: normal; overflow: auto;
+  overflow-wrap: anywhere; font-size: 12px;
+}
+.capture-bar button { flex: none; }
+.coding-controls { padding: 0 16px 8px; flex-wrap: wrap; font-size: 12px; }
+.coding-controls :is(button, select), .toolbar .capture-bar button { padding: 4px 7px; font-size: 12px; }
+@media (max-width: 860px) {
+  .toolbar .capture-bar button span { display: none; }
+  .toolbar .capture-bar button { padding-inline: 4px; }
+  .capture-bar { gap: 3px; }
+}
 .bar-info .spacer { min-width: 16px; }
 .toolbar time { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
 .toolbar .online, .toolbar .offline { margin: 0 0 0 5px; }
@@ -66,7 +86,7 @@
 .composer textarea { padding: 0 3px; border: none; outline: none; background: transparent; }
 .composer small { font-size: 12px; }
 .qa [role=alert] { padding: 4px 20px; font-size: 13px; }
-/* 精简卡沿用主进程常量的双行高度，不能靠窗口宽度猜测穿透热区。 */
+/* 精简卡沿用主进程常量的三行高度，不能靠窗口宽度猜测穿透热区。 */
 .toolbar[data-layout=compact] { flex-wrap: wrap; justify-content: space-between; gap: 0 3px; }
 .toolbar[data-layout=compact] .bar-info { flex: 0 0 100%; }
 .toolbar[data-layout=compact] .pass-note { display: none; }

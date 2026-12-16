@@ -240,6 +240,36 @@ COMMIT;
 """
 
 
+_MIGRATE_V5 = """
+BEGIN IMMEDIATE;
+ALTER TABLE questions ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'text'
+    CHECK(source_kind IN ('text','visual'));
+ALTER TABLE question_versions ADD COLUMN extracted_stem TEXT NOT NULL DEFAULT '';
+ALTER TABLE answer_versions ADD COLUMN code_language TEXT NOT NULL DEFAULT '';
+ALTER TABLE answer_versions ADD COLUMN language_source TEXT NOT NULL DEFAULT '';
+CREATE TABLE capture_submissions(
+    session_id TEXT NOT NULL REFERENCES sessions, batch_id TEXT NOT NULL,
+    command_id TEXT NOT NULL UNIQUE, question_id TEXT NOT NULL REFERENCES questions,
+    task_id TEXT NOT NULL REFERENCES answer_tasks, grant_version INTEGER NOT NULL,
+    image_count INTEGER NOT NULL CHECK(image_count BETWEEN 1 AND 4),
+    total_bytes INTEGER NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY(session_id, batch_id)
+);
+DROP VIEW task_details;
+CREATE VIEW task_details AS
+    SELECT q.session_id, q.rowid AS ordinal, q.question_id, q.parent_question_id,
+           q.kind, q.trigger_source, q.source_kind, v.question_version_id,
+           v.question_revision, v.text, v.extracted_stem, a.answer_version_id,
+           a.attempt, a.content_format, a.source_text, a.code_language, a.language_source,
+           a.error_message, a.prompt_snapshot, a.delta_seq, t.task_id, t.status
+    FROM questions q JOIN question_versions v USING(question_id)
+    JOIN answer_versions a USING(question_version_id)
+    JOIN answer_tasks t USING(answer_version_id);
+INSERT INTO schema_migrations(version) VALUES (5);
+COMMIT;
+"""
+
+
 def now() -> str:
     """事件和会话统一使用带时区的 UTC 时间。"""
     return datetime.now(UTC).isoformat()
@@ -382,7 +412,7 @@ class SQLiteWriter:
                     "INSERT INTO schema_migrations(version) VALUES (3)"
                 )
             version = 3
-        if version in (3, 4):
+        if version in (3, 4, 5):
             # M3.1 保持 v3 版本号。旧 v3 不会走 v2 脚本，因此按实际列补丁升级。
             # DDL、视图和旧回执同事务提交，不能改变摘要，也不能以当前快照替换旧回执。
             columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
@@ -404,6 +434,8 @@ class SQLiteWriter:
 
             if version == 3:
                 self.db.executescript(_MIGRATE_V4)
+            if version < 5:
+                self.db.executescript(_MIGRATE_V5)
         elif version != m.SCHEMA_VERSION:
             raise RuntimeError("不支持的数据库版本")
 
@@ -602,6 +634,7 @@ class SQLiteWriter:
                         versions=[],
                         parent_question_id=row["parent_question_id"],
                         kind=row["kind"],
+                        source_kind=row["source_kind"],
                         trigger_source=row["trigger_source"],
                     )
                 )
@@ -615,6 +648,7 @@ class SQLiteWriter:
                         question_version_id=row["question_version_id"],
                         question_revision=row["question_revision"],
                         text=row["text"],
+                        extracted_stem=row["extracted_stem"],
                         answers=[],
                     )
                 )
@@ -624,6 +658,8 @@ class SQLiteWriter:
                     citations=evidence.get(row["answer_version_id"], []),
                     error_message=row["error_message"],
                     prompt_snapshot=json.loads(row["prompt_snapshot"]),
+                    code_language=row["code_language"],
+                    language_source=row["language_source"],
                     source_text=row["source_text"],
                 )
             )

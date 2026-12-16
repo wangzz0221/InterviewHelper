@@ -1,5 +1,5 @@
 /** 按键、按钮和托盘均分派窗口动作；单项失败不能阻止紧停键注册。 */
-import type {Binding, WindowAction} from '../bridge';
+import type {CaptureAction, Binding, WindowAction} from '../bridge';
 
 const defaults: Array<Omit<Binding, 'registered'>> = [
   {action: 'visibility', label: '隐藏 / 显示', accelerator: 'CommandOrControl+Shift+H'},
@@ -41,7 +41,33 @@ export class HotkeyManager {
     return this.bindings;
   }
 
+  private sessionKeys: string[] = [];
+
+  /** 会话键与常驻键分开释放，注册冲突绝不影响紧停。 */
+  setSession(dispatch?: (action: CaptureAction) => void): string[] {
+    for (const key of this.sessionKeys) this.keys.unregister(key);
+    this.sessionKeys = [];
+    const failed: string[] = [];
+    if (!dispatch) return failed;
+    for (const [suffix, action] of [
+      ['F', 'full'], ['A', 'region'], ['M', 'multi'], ['Enter', 'send'], ['Backspace', 'undo'],
+    ] as const) {
+      const key = 'Control+Shift+' + suffix;
+      let last = -Infinity;
+      try {
+        if (this.keys.register(key, () => {
+          const time = this.now();
+          if (time - last >= 350) dispatch(action);
+          last = time;
+        })) this.sessionKeys.push(key);
+        else failed.push(key);
+      } catch { failed.push(key); }
+    }
+    return failed;
+  }
+
   dispose(): void {
+    this.setSession();
     for (const key of this.bindings) {
       if (key.registered) this.keys.unregister(key.accelerator);
     }

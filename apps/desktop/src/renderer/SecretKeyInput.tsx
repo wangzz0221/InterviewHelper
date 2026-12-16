@@ -1,4 +1,4 @@
-/** 三个独立凭据槽共用的非受控输入。明文只存在于密码框，不进入 React 状态。 */
+/** 四个独立凭据槽共用的非受控输入。明文只存在于密码框，不进入 React 状态。 */
 import {type Ref, useImperativeHandle, useLayoutEffect, useRef, useState} from 'react';
 
 export interface SecretKeyHandle {

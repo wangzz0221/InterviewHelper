@@ -6,7 +6,7 @@ import {
   PROTOCOL_VERSION, SCHEMA_VERSION, type CommandEnvelope, type CommandReceipt,
   type CommandType, type RuntimeInfo, type SessionInfo, type Snapshot,
 } from '@shida/contracts';
-import type {EmbeddingProviderStatus, LlmProviderStatus} from '@shida/contracts';
+import type {VisualSubmission, VisionProbe, EmbeddingProviderStatus, LlmProviderStatus} from '@shida/contracts';
 import type {AudioDevices, EmbeddingInput, ImportMeta, LlmInput, StreamUpdate} from '../bridge';
 import {AsrCredentials, CredentialError, type CredentialVault, ModelCredentials,
   publicEmbedding, publicLlm} from './credentialVault';
@@ -173,14 +173,41 @@ export class CoreSupervisor {
       headers: {Authorization: this.authorization, 'Content-Type': 'application/json'},
       body: body ? JSON.stringify(body) : undefined,
       redirect: 'error', signal: AbortSignal.timeout(
-          /^\/(packages|library|providers\/(llm|embedding|asr\/probe))/.test(path) ? 75000 : 4500),
+          path === '/providers/vision/probe' ? 95000 :
+            /^\/(packages|library|providers\/(llm|embedding|asr\/probe))/.test(path) ? 75000 : 4500),
     });
     if (path === '/providers/asr' && method === 'PUT') {
       if (response.status === 409) throw new CredentialError('ASR_CONFLICT');
       if (response.status === 400) throw new CredentialError('ASR_INVALID');
     }
+    if (path === '/visual-submissions' && response.status === 409 &&
+        (await response.json() as {code?: string}).code === 'MANUAL_BUSY') {
+      throw new Error('MANUAL_BUSY');
+    }
+    if (path === '/commands' && response.status === 409 &&
+        (await response.json() as {message?: string}).message === '原图已按隐私策略释放，请重新截图提交') {
+      throw new Error('原图已按隐私策略释放，请重新截图提交');
+    }
     if (!response.ok) throw new Error('请求失败：' + response.status);
     return await response.json() as T;
+  }
+
+  probeVision(): Promise<VisionProbe> {
+    return this.request('/providers/vision/probe', {});
+  }
+
+  /** 传输异常只查回执，不重发含图请求，也不把供应商异常带入 IPC。 */
+  async submitVisual(batch: VisualSubmission): Promise<'accepted'|'busy'> {
+    try {
+      await this.request('/visual-submissions', batch);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MANUAL_BUSY') return 'busy';
+      const receipt = await this.request<CommandReceipt<'Question.Ask'>>(
+          '/commands/' + encodeURIComponent(batch.commandId));
+      if (receipt.code !== 'OK' || receipt.sessionId !== batch.sessionId ||
+          receipt.commandId !== batch.commandId) throw new Error('回执未确认');
+    }
+    return 'accepted';
   }
 
   sessions(): Promise<SessionInfo[]> {

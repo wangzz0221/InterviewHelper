@@ -3,10 +3,13 @@ import {AnswerView} from '@shida/answer-view';
 import {AnswerDetails, Evidence} from './InterviewFields';
 import type {QuestionCandidate, Snapshot} from '@shida/contracts';
 import {CircleStop, MessageSquareText, Pencil, Pin, RefreshCw, Send, Sparkles} from 'lucide-react';
-import {useState} from 'react';
+import type {WindowState} from '../bridge';
+import {languages} from './CaptureBar';
+import {useEffect, useRef, useState} from 'react';
 import type {useQuestionActions} from './useQuestionActions';
 
 interface Props {
+  state: WindowState;
   session: Snapshot;
   actions: ReturnType<typeof useQuestionActions>;
   error: string;
@@ -57,7 +60,7 @@ const modeHints = {
 };
 
 /** 通过快照展示回答版本和对应证据，不根据本地选中的资料猜测入模内容。 */
-export function QuestionPanel({session, actions, error}: Props) {
+export function QuestionPanel({state, session, actions, error}: Props) {
   const [draft, setDraft] = useState('');
   const {selected, pinned, choose, edit, setEdit, busy, blocked, failure, send} = actions;
   const {questions, sessionId} = session;
@@ -67,6 +70,33 @@ export function QuestionPanel({session, actions, error}: Props) {
   const answer = version?.answers.at(-1);
   const pending = session.candidates.filter(c => c.status === 'pending');
   const editing = edit !== undefined;
+
+  const questionId = current?.questionId;
+  const coding = current?.kind === 'coding' || current?.sourceKind === 'visual';
+  const following = !selected && !pinned;
+  const last = useRef(questionId);
+  const [language, change] = useState('');
+  const [saved, report] = useState('');
+  useEffect(() => {
+    if (last.current !== questionId) void window.shida.capture('cancel');
+    last.current = questionId;
+    change('');
+    report('');
+  }, [questionId, answer?.answerVersionId]);
+  useEffect(() => {
+    if (questionId && state.visible && state.layout !== 'collapsed') {
+      void window.shida.codingWidth({questionId, expand: following && coding});
+    }
+  }, [questionId, following, coding, state.layout, state.visible]);
+
+  async function remember() {
+    if (!session.packageId || !answer?.codeLanguage) return;
+    try {
+      const pkg = await window.shida.getPackage(session.packageId);
+      await window.shida.updatePackage({...pkg, codeLanguage: answer.codeLanguage});
+      report('已记为岗位默认，下次开场生效');
+    } catch { report('未能保存岗位默认语言'); }
+  }
 
   async function ask() {
     // 转写区提问成功时也不能清除独立的手动草稿。
@@ -134,6 +164,24 @@ export function QuestionPanel({session, actions, error}: Props) {
           payload: {taskId: answer.taskId},
         })}><CircleStop/>停止生成</button>}
     </div>
+    {coding && current && version && answer && <div className="row coding-controls">
+      <strong className="badge">{answer.codeLanguage || '识别中'}</strong>
+      <select aria-label="重答代码语言" value={language} onChange={e => change(e.target.value)}>
+        <option value="">切换语言</option>
+        {languages.map(name => <option key={name}>{name}</option>)}
+      </select>
+      <button disabled={!language || blocked || editing} onClick={() => void send({
+        type: 'Answer.Retry', commandId: crypto.randomUUID(), sessionId,
+        expectedVersion: version.questionRevision,
+        payload: {questionId: current.questionId, codeLanguage: language},
+      })}>改语言重答</button>
+      {session.packageId && <button disabled={!answer.codeLanguage || answer.status === 'running'}
+          onClick={() => void remember()}>记为此岗位默认</button>}
+      {state.codingWidth && <button onClick={() => void window.shida.codingWidth({
+        questionId: current.questionId, expand: false, restore: true,
+      })}>恢复原宽</button>}
+      {saved && <small>{saved}</small>}
+    </div>}
     <div className="answer scroll" key={answer?.answerVersionId}>
       {answer ? <>
         <AnswerView {...answer}/>
@@ -158,6 +206,11 @@ export function QuestionPanel({session, actions, error}: Props) {
             }
           }}/>
       <div className="row"><small>Enter 换行 · Ctrl + Enter 发送</small><div className="spacer"/>
+        {coding && current && <button disabled={blocked || !draft.trim() || editing}
+            onClick={async () => {
+              if (await send({type: 'Question.Ask', sessionId, commandId: crypto.randomUUID(),
+                payload: {parentQuestionId: current.questionId, text: draft.trim()}})) setDraft('');
+            }}>追问本题</button>}
         <button className="primary" disabled={blocked || !draft.trim() || editing} onClick={ask}>
           <Send/>发送</button></div>
     </div>

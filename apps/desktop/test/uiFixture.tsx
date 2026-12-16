@@ -11,7 +11,7 @@ import {App} from '../src/renderer/App';
 import {configuredAsr} from './audioFixtures';
 
 const runtime: RuntimeInfo = {
-  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 4,
+  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 5,
   protocolVersion: '1.0', capabilities: ['mockStream'],
 };
 
@@ -41,7 +41,7 @@ export function snapshot(questions: Question[] = []): Snapshot {
 export function delta(s: Snapshot, value: string) {
   const answer = s.questions[0].versions[0].answers[0];
   return {kind: 'delta', event: {
-    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 4,
+    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 5,
     sessionId: s.sessionId, occurredAt: s.startedAt, committedSeq: s.committedSeq + 1,
     payload: {...answer, delta: value, deltaSeq: answer.deltaSeq + 1},
   }} satisfies Extract<StreamUpdate, {kind: 'delta'}>;
@@ -82,6 +82,14 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
   });
   const rows = live ? [live, ...records] : records;
   window.shida = {
+    capture: vi.fn(), codingWidth: vi.fn(), selectDisplay: vi.fn(),
+    captureState: vi.fn(async () => ({phase: 'idle' as const, targetDisplayId: 1, displayNeedsConfirm: false,
+      mode: 'single' as const, queuedCount: 0, maxCount: 4 as const, held: false, message: ''})),
+    displays: vi.fn(async () => [{id: 1, label: '屏 1', primary: true, width: 1920, height: 1080, scaleFactor: 1}]),
+    onCapture: vi.fn(() => () => {}),
+    visionStatus: vi.fn(async () => ({configured: false, preset: 'qwen' as const,
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen2.5-vl-72b-instruct'})),
+    saveVisionConfig: vi.fn(), clearVisionConfig: vi.fn(), probeVision: vi.fn(),
     probeAsr: vi.fn(), openBgeModelPage: vi.fn(),
     modelDownloadStatus: vi.fn(async () => ({state: 'idle' as const, downloadedBytes: 0,
       totalBytes: 0, currentFile: '', message: ''})),
@@ -109,7 +117,7 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
     hotkeys: async () => [{action: 'passThrough', label: '鼠标穿透', registered: false,
       accelerator: 'CommandOrControl+Shift+I'}],
     onRuntime: () => () => {},
-    onWindow: callback => { changed = callback; return () => {}; },
+    onWindow: vi.fn((callback: (next: WindowState) => void) => { changed = callback; return () => {}; }),
     sessions: async () => rows, snapshot: async id => rows.find(row => row.sessionId === id)!,
     command: command as unknown as DesktopApi['command'],
     subscribe: (_id, callback) => {

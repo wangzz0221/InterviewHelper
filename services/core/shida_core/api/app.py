@@ -186,6 +186,22 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
         app.state.core.providers.asr = config
         return JSONResponse(config.status().wire())
 
+    @app.get("/v1/commands/{command_id}")
+    async def receipt(command_id: str) -> dict:
+        """只读查询，不能借查询触发任务恢复。"""
+        return app.state.core.receipt(command_id).wire()
+
+    @app.post("/v1/visual-submissions")
+    async def submit_visual(request: Request) -> Response:
+        """手动验证并丢弃错误详情，避免默认响应回显原图。"""
+        try:
+            batch = m.VisualSubmission.model_validate_json(
+                await request.body(), strict=True, by_alias=True, by_name=False
+            )
+        except ValidationError:
+            return _error(400, m.ErrorCode.INVALID_ARGUMENT, "截图参数无效")
+        return JSONResponse(app.state.core.submit_visual(batch).wire())
+
     @app.post("/v1/commands")
     async def commands(request: Request) -> Response:
         """只接受共享契约声明的线上字段，不回显无效请求体。"""

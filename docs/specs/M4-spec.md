@@ -159,3 +159,70 @@ flowchart TB
 | `UI-05` | 最新题为视觉/代码题时自动临时加宽，手动复原后本题继续流式输出不再放大；未手动复原时下一道普通题自动恢复原栏宽 |
 | `IPC-01` | 提交超时后通过 `GET /v1/commands/{commandId}` 找回原回执，重复提交同 `commandId` 或同 `(sessionId, batchId)` 只产生 1 题 1 任务 |
 | `LLM-03` | 仅将视觉槽配为千问，普通回答仍走 DeepSeek，向量仍走本地 BGE；任一失败绝不跨槽或用豆包兜底 |
+
+
+---
+
+## 6. M4.1 真机体验提速、交互修复与设置重构补充规格
+
+基于真机验收反馈，对截图链路延迟、手撕代码输出结构、剪贴板复制、语音追问截图、默认允许截图及设置页供应商/文案做如下修订（本节优先级高于前文 §1–§4 中对应旧条款）：
+
+### 6.1 架构与链路变更图
+
+```mermaid
+flowchart LR
+    subgraph Desktop["Electron 主进程 & 渲染页"]
+        CAP["CaptureCoordinator<br/>默认允许截图 / 零前置快照阻塞<br/>长边<=1600px + JPEG(85) 极速编码"]
+        CLIP["白名单 IPC copyText<br/>electron.clipboard.writeText"]
+        TP["TranscriptPanel + QuestionPanel<br/>共享选中面试官字幕 → 一键「追问当前题」"]
+        SET["简洁设置页<br/>DeepSeek / Qwen / Kimi / GLM / OpenAI / 自定义API(含名称)<br/>切换自动填充 Flash 级快速模型"]
+    end
+    subgraph Core["Python Core"]
+        POOL["OpenAiCompatibleStreamAdapter<br/>持久复用 httpx.AsyncClient 连接池"]
+        CODE["极简手撕代码 Prompt<br/>零题面复述 / 零 StemFilter 首字缓冲<br/>直接：核心思路与复杂度 → 完整代码"]
+    end
+    CAP -->|~200KB JPEG 回环单次直传| CODE --> POOL
+    TP -->|parentQuestionId + segmentIds| CODE
+```
+
+### 6.2 安全审计增量核查
+
+1. **剪贴板 IPC 最小权限**：仅暴露单向写入 `copyText(text: string)`（限制长度 `<= 512 KiB`，主进程调用 `clipboard.writeText`），**绝不暴露** `clipboard.readText` / `readImage`，防止渲染页静默读取用户剪贴板隐私。
+2. **默认允许截图后的边界保持**：取消繁琐的每场手动勾选与 `phase === 'grant'` 弹窗后，截图依然**只能由用户主动按键或点击触发**（绝不后台定时抓图），未配置视觉模型时仍在取图前直接提示，且图像字节依旧仅走本机内存与单次请求，零原图落盘、零原图进渲染页。
+3. **自定义 API 名称校验**：`customName` 仅允许普通可见字符（长度 `<= 40`，过滤控制字符，且禁止与 `apiKey` 相同或包含密钥子串），随本槽 DPAPI 密文一同持久化。
+
+### 6.3 六项具体改造要求
+
+1. **截图链路全链路提速**：
+   - `regionSelector.ts::grabScreen`：裁剪后若 `max(width, height) > 1600` 等比缩放至 `1600`，编码改用 `image.toJPEG(85)`（`mimeType: 'image/jpeg'`，`Frame` 字段同步为 `{bytes: Buffer; mimeType: 'image/jpeg'|'image/png'; width: number; height: number}`），将单张体积从 3–4 MB 降至 ~200 KB 并消除主线程 PNG 压缩卡顿。
+   - `index.ts` & `CaptureCoordinator`：取图前不再阻塞拉取完整 `Snapshot` 校验 `session_grants`；点击区域截图立即弹出选区窗，仅在已配置视觉模型时直发（手动通道忙仍由本地缓存状态或 Core `409 MANUAL_BUSY` 精确转入待发槽）。
+   - `openai_llm.py`：每个 `OpenAiCompatibleStreamAdapter` 实例复用同一个 `httpx.AsyncClient` 连接池（保持 `trust_env=False, follow_redirects=False`），在替换配置或服务关闭时释放连接池，省去每次请求重复 TCP/TLS 握手。
+   - `coding.py`：**移除 `<!-- stem: ... -->` 首行注释要求与 `StemFilter` 首字拦截缓冲**，首 token 零延迟直推前端。
+2. **手撕代码内置 Prompt 精简（不复述题目）**：
+   - 明确指令：**不要复述、抄写或概括题目描述**；直接按两段简洁输出：
+     1. **思路与复杂度**：2–4 句话讲清核心算法/数据结构，并直接列出时间复杂度与空间复杂度；
+     2. **代码实现**：直接给出遵循目标语言与题面签名的完整代码（关键边界条件写在简短代码注释中即可）。
+   - 终态回填：只要本次生成产出了非空 `source_text`，`coding.finalize` 自动从代码块函数签名（如 `twoSum`）或首行思路提取简短可读摘要填入 `extracted_stem`（若原题干为 `截图解题（N 张）` 则同步更新为更易辨识的短标题，或保留 `截图解题 · <函数/算法名>`），确保后续**改语言重答**和**追问本题**100% 可用；仅当所有尝试均在产出任何正文前失败时才报 `RECAPTURE`。
+3. **截图默认允许（移除授权勾选项）**：
+   - `Panels.tsx` 删除「本场允许截图外发至视觉模型」复选框；`CaptureBar.tsx` 删除 `phase === 'grant'` 授权确认条。
+   - `Session.Start` 启动会话时默认自动具备视觉直发权限（`visual.py` 与 `generation.py` 在活动会话且视觉槽已配置时默认放行，除非会话显式调用了 `Session.SetGrant(enabled=False)` 撤销——从而既满足产品默认直发、修改视觉模型无需重授权，又兼容既有 `Session.SetGrant` 撤销单测）。`VisualSubmission.grantVersion` 改为可选（默认 `0` 表示使用默认许可）。
+4. **修复复制代码失败**：
+   - `bridge.ts` / `preload/index.ts` / `ipc.ts` 新增 `copyText(text: string): Promise<void>`，主进程使用 `clipboard.writeText(text)`。
+   - `QuestionPanel.tsx` 与 `History.tsx` 的所有 `<AnswerView>` 传入 `onCopyCode`、`onCopyPlainText`、`onCopyRaw` 绑定到 `window.shida.copyText`。
+   - `packages/answer-view/src/AnswerView.tsx` 的 `CopyButton` 复制成功后按钮文字短暂显示 `已复制`（1.5 秒后恢复原文字）。
+5. **打通「追问本题」与点选面试官字幕追问截图**：
+   - `Workbench.tsx` 维护左侧系统声选中定稿片段状态，传入 `TranscriptPanel` 与 `QuestionPanel`：
+     - `TranscriptPanel.tsx`：选中片段后，当本场已有当前题目时同时显示 **「追问当前题（N）」** 与 **「新题问答（N）」**（无当前题目时显示「生成问答（N）」）。
+     - `QuestionPanel.tsx`：只要 `current` 存在（不限代码题或普通题）即显示 **「追问本题」** 按钮；当 `draft.trim()` 非空 **或** 左侧已选中面试官片段时均可点击（若同时有选中片段和输入框补充文字，合并为 `选中字幕 + "\n" + 输入框文字` 并附带 `segmentIds` 与 `parentQuestionId: current.questionId` 提交），提交成功后清空选区与输入框。
+   - 后端 `scheduler.py` / `generation.py`：对 `parentQuestionId` 指向 `coding`/`visual` 题目的追问（包括面试官口头修改变量/约束），自动继承父题代码上下文与语言偏好，直接走代码追问生成更新后的思路与代码。
+6. **设置页六大服务商预设、默认快速模型与干净前端文案**：
+   - `LlmPreset` 扩展为：`'deepseek' | 'qwen' | 'kimi' | 'glm' | 'openai' | 'custom'`。
+   - `LlmConfig` / `LlmProviderStatus` / `LlmInput` / `credentialVault.ts` 新增可选 `customName?: string`（选择 `自定义 API` 时展示「服务名称」输入框并加密保存在本地槽位中，状态徽标优先显示 `customName || '自定义 API'`）。
+   - 服务商下拉框在「回答模型」与「视觉模型」中**统一显示纯净供应商名**（禁止出现「DeepSeek 视觉」「通义千问 视觉」字样），切换供应商时自动带出默认 Base URL 与**快速模型**：
+     - `DeepSeek`：`https://api.deepseek.com/v1` ｜ 回答默认 `deepseek-chat` ｜ 视觉默认 `deepseek-flash`
+     - `Qwen`：`https://dashscope.aliyuncs.com/compatible-mode/v1` ｜ 回答默认 `qwen-flash` ｜ 视觉默认 `qwen3-vl-flash`
+     - `Kimi`：`https://api.moonshot.cn/v1` ｜ 回答默认 `moonshot-v1-8k` ｜ 视觉默认 `moonshot-v1-8k-vision-preview`
+     - `GLM`：`https://open.bigmodel.cn/api/paas/v4` ｜ 回答默认 `glm-4-flash` ｜ 视觉默认 `glm-4v-flash`
+     - `OpenAI`：`https://api.openai.com/v1` ｜ 回答默认 `gpt-4o-mini` ｜ 视觉默认 `gpt-4o-mini`
+     - `自定义 API`：`""` ｜ 额外显示「服务名称」输入框
+   - 精简 `AsrSettings.tsx`、`LlmSettings.tsx`、`Panels.tsx` 全部界面文案：去除生硬说教、工程术语和内部字段名（如 `protocolVersion` / `serviceEpoch` / `1×1 合成图`），标签简短自然（`服务商`、`服务名称`、`接口地址`、`模型`、`API Key`；按钮统一 `保存`、`测试连接`、`清除`）。

@@ -447,7 +447,7 @@ def test_v1_migration(tmp_path: Path) -> None:
                 for r in store.db.execute(
                     "SELECT version FROM schema_migrations ORDER BY version"
                 )
-            ] == [1, 2, 3, 4]
+            ] == [1, 2, 3, 4, 5]
             saved = store.snapshot("s", epoch)
             assert saved.committed_seq == 4 and not saved.segments
             version = saved.questions[0].versions[0]

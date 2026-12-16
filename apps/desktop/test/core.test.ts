@@ -11,7 +11,7 @@ import {project} from '../src/renderer/stream';
 
 const ready = {
   event: 'ready', host: '127.0.0.1', port: 54321,
-  protocolVersion: '1.0', schemaVersion: 4, serviceEpoch: 'first',
+  protocolVersion: '1.0', schemaVersion: 5, serviceEpoch: 'first',
 };
 
 it('只信任回环动态端口及匹配的版本', () => {
@@ -39,6 +39,7 @@ it('随机 32 字节凭据只在子进程环境，默认走 uv，可指定解释
 
 it('真实 Core：鉴权、快照、流式增量、断代重取、停机清理', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'shida-desktop-'));
+  vi.stubEnv('APPDATA', dir);
   vi.stubEnv('LOCALAPPDATA', dir);
   const core = new CoreSupervisor(() => {});
   try {
@@ -85,7 +86,7 @@ it('连接断开按最后提交序号重连，断号后重新取快照，凭据�
     attempts.push({path: request.url ?? '', auth: request.headers.authorization});
     if (attempts.length > 2) return;
     socket.send(JSON.stringify({
-      sessionId: 's', serviceEpoch: 'e', schemaVersion: 4, type: 'Answer.Delta',
+      sessionId: 's', serviceEpoch: 'e', schemaVersion: 5, type: 'Answer.Delta',
       committedSeq: attempts.length === 1 ? 2 : 5, payload: {},
     }));
     if (attempts.length === 1) socket.close();

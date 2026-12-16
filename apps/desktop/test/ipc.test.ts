@@ -22,6 +22,8 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
       [string, DesktopApi];
   expect(name).toBe('shida');
   expect(Object.keys(api).sort()).toEqual([
+    'visionStatus', 'saveVisionConfig', 'clearVisionConfig', 'probeVision', 'captureState',
+    'capture', 'displays', 'selectDisplay', 'onCapture', 'codingWidth',
     'probeAsr', 'modelDownloadStatus', 'startModelDownload', 'cancelModelDownload', 'openBgeModelPage',
     'asrStatus', 'audioDevices', 'clearAsrConfig', 'command', 'control', 'hotkeys',
     'onRuntime', 'onWindow', 'runtime', 'saveAsrConfig',

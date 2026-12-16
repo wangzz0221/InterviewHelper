@@ -27,7 +27,7 @@ async def prepare(
         return
     db = core.store.db
     last = db.execute(
-        "SELECT question_id FROM questions WHERE session_id=? ORDER BY rowid DESC LIMIT 1",
+        "SELECT question_id,kind FROM questions WHERE session_id=? ORDER BY rowid DESC LIMIT 1",
         (sid,),
     ).fetchone()
     kind = classify(detection.text, bool(last))
@@ -55,7 +55,8 @@ async def prepare(
     query = (
         parent_text(db, sid, parent) + " " + detection.text
     ).strip()
-    evidence = await core.library.retriever.search(
+    skip = kind == "coding" or (parent and last["kind"] == "coding")
+    evidence = [] if skip else await core.library.retriever.search(
         query,
         core.store.session_scope(sid),
         package_version_id=version,

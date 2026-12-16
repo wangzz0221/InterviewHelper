@@ -200,7 +200,7 @@ def test_legacy(tmp_path: Path, version: int) -> None:
     try:
         assert [r[0] for r in store.db.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
-        )] == [1, 2, 3, 4]
+        )] == [1, 2, 3, 4, 5]
         snap = store.snapshot("s", "new")
         assert snap.committed_seq == 1 and not snap.grants
         question = snap.questions[0].versions[0]

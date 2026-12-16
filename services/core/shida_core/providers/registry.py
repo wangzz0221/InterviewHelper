@@ -8,7 +8,7 @@ from enum import StrEnum
 from pydantic import SecretStr
 
 from shida_core.providers.doubao_asr import AsrConfig
-from shida_core.providers.openai_llm import LlmConfig, OpenAiCompatibleStreamAdapter
+from shida_core.providers.openai_llm import LlmConfig, OpenAiCompatibleStreamAdapter, Timeouts
 from shida_core.rag.embeddings import EmbeddingAdapter
 from shida_core.rag.index import VectorIndex
 
@@ -31,7 +31,10 @@ class ProviderRegistry:
         self.asr = AsrConfig(api_key=SecretStr(""))
         self._models = {
             Capability.CHAT: OpenAiCompatibleStreamAdapter(),
-            Capability.VISION: OpenAiCompatibleStreamAdapter(),
+            Capability.VISION: OpenAiCompatibleStreamAdapter(
+                LlmConfig(preset="qwen", model="qwen2.5-vl-72b-instruct"),
+                timeouts=Timeouts(first=20, idle=20, total=90),
+            ),
         }
         self._translation = asyncio.Semaphore(1)
         self._answers = 0
@@ -44,10 +47,25 @@ class ProviderRegistry:
         return self.index.adapter
 
     def configure(self, capability: Capability, config: LlmConfig) -> None:
-        """仅允许配置回答和视觉；视觉没有推理调用入口。"""
+        """仅允许配置回答和视觉；千问视觉独立于文字预设。"""
         if capability not in self._models:
             raise ValueError("该能力不接受独立模型配置")
-        self._models[capability] = self._models[capability].configured(config)
+        if capability == Capability.VISION:
+            self.install_vision(self.vision_candidate(config))
+        else:
+            self._models[capability] = self._models[capability].configured(config)
+
+    def vision_candidate(self, config: LlmConfig) -> OpenAiCompatibleStreamAdapter:
+        """先校验候选配置，撤销旧授权成功后再替换。"""
+        if "preset" not in config.model_fields_set:
+            config = config.model_copy(update={"preset": "qwen"})
+        if config.preset == "qwen" and not config.model:
+            config = config.model_copy(update={"model": "qwen2.5-vl-72b-instruct"})
+        return self.model(Capability.VISION).configured(config)
+
+    def install_vision(self, candidate: OpenAiCompatibleStreamAdapter) -> None:
+        """仅替换视觉槽，不改变翻译派生端点。"""
+        self._models[Capability.VISION] = candidate
 
     def model(self, capability: Capability) -> OpenAiCompatibleStreamAdapter:
         """翻译捕获当前端点和密钥快照，但不继承回答的时钟。"""

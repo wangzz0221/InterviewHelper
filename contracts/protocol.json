@@ -1,10 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocolVersion": "1.0",
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "anyOf": [
     {
       "$ref": "#/$defs/CommandEnvelope"
+    },
+    {
+      "$ref": "#/$defs/VisualSubmission"
     },
     {
       "$ref": "#/$defs/RuntimeInfo"
@@ -47,6 +50,9 @@
     },
     {
       "$ref": "#/$defs/LlmProviderStatus"
+    },
+    {
+      "$ref": "#/$defs/VisionProbe"
     },
     {
       "$ref": "#/$defs/PromptLayers"
@@ -140,6 +146,23 @@
         "sourceText": {
           "title": "Sourcetext",
           "type": "string"
+        },
+        "codeLanguage": {
+          "default": "",
+          "title": "Codelanguage",
+          "type": "string"
+        },
+        "languageSource": {
+          "default": "",
+          "enum": [
+            "",
+            "problem",
+            "oneshot",
+            "package",
+            "default"
+          ],
+          "title": "Languagesource",
+          "type": "string"
         }
       },
       "required": [
@@ -153,7 +176,9 @@
         "contentFormat",
         "status",
         "citations",
-        "sourceText"
+        "sourceText",
+        "codeLanguage",
+        "languageSource"
       ],
       "title": "Answer",
       "type": "object"
@@ -466,8 +491,8 @@
       "description": "候选状态可按游标回放。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -952,8 +977,8 @@
       "description": "临时增量不占用持久游标。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -1546,6 +1571,7 @@
         "INVALID_ARGUMENT",
         "UNAUTHORIZED",
         "CONFLICT",
+        "MANUAL_BUSY",
         "NOT_FOUND",
         "SESSION_NOT_ACTIVE",
         "TASK_CANCELLED",
@@ -1924,8 +1950,8 @@
       "description": "仅旧库回放保留原始提交游标，读取时补齐起始片号。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -1976,8 +2002,8 @@
       "description": "电平不写入持久事件流。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2215,8 +2241,8 @@
       "description": "已提交的模式切换。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2334,8 +2360,8 @@
       "description": "临时句不参与断线回放。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2571,6 +2597,15 @@
           "title": "Questionid",
           "type": "string"
         },
+        "sourceKind": {
+          "default": "text",
+          "enum": [
+            "text",
+            "visual"
+          ],
+          "title": "Sourcekind",
+          "type": "string"
+        },
         "versions": {
           "items": {
             "$ref": "#/$defs/QuestionVersion"
@@ -2740,6 +2775,11 @@
           "title": "Text",
           "type": "string"
         },
+        "extractedStem": {
+          "default": "",
+          "title": "Extractedstem",
+          "type": "string"
+        },
         "answers": {
           "items": {
             "$ref": "#/$defs/Answer"
@@ -2855,6 +2895,19 @@
           "title": "Questionid",
           "type": "string"
         },
+        "codeLanguage": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Codelanguage"
+        },
         "contentFormat": {
           "anyOf": [
             {
@@ -2898,8 +2951,8 @@
           "type": "string"
         },
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2932,8 +2985,8 @@
       "description": "仅定稿和修订推进游标。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3106,8 +3159,8 @@
       "description": "会话生命周期事件不重复携带整场内容。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3471,8 +3524,8 @@
       "description": "重取提示不能携带可推进的提交序号。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3585,8 +3638,8 @@
       "description": "问题与任务事件必须包含完整版本坐标。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3753,8 +3806,8 @@
       "description": "音轨状态随区间事务持久化。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4236,8 +4289,8 @@
       "description": "译文绑定原句标识。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4333,8 +4386,8 @@
       "description": "已提交的翻译开关和目标语言。",
       "properties": {
         "schemaVersion": {
-          "const": 4,
-          "default": 4,
+          "const": 5,
+          "default": 5,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4443,6 +4496,124 @@
         "targetLanguage",
         "source"
       ]
+    },
+    "VisionProbe": {
+      "additionalProperties": false,
+      "description": "探测结果不携带请求、凭据或服务商原始响应。",
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "title": "VisionProbe",
+      "type": "object"
+    },
+    "VisualImage": {
+      "additionalProperties": false,
+      "description": "仅请求期可用的图像，不允许嵌入命令回执。",
+      "properties": {
+        "mimeType": {
+          "enum": [
+            "image/png",
+            "image/jpeg"
+          ],
+          "title": "Mimetype",
+          "type": "string"
+        },
+        "dataBase64": {
+          "minLength": 1,
+          "title": "Database64",
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mimeType",
+        "dataBase64",
+        "width",
+        "height"
+      ],
+      "title": "VisualImage",
+      "type": "object"
+    },
+    "VisualSubmission": {
+      "additionalProperties": false,
+      "description": "一次提交一题，批次标识独立于网络请求标识。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "batchId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Batchid",
+          "type": "string"
+        },
+        "grantVersion": {
+          "exclusiveMinimum": 0,
+          "title": "Grantversion",
+          "type": "integer"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Note",
+          "type": "string"
+        },
+        "codeLanguageOverride": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Codelanguageoverride",
+          "type": "string"
+        },
+        "replaceRunningManual": {
+          "default": false,
+          "title": "Replacerunningmanual",
+          "type": "boolean"
+        },
+        "images": {
+          "items": {
+            "$ref": "#/$defs/VisualImage"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Images",
+          "type": "array"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "batchId",
+        "grantVersion",
+        "images"
+      ],
+      "title": "VisualSubmission",
+      "type": "object"
     }
   },
   "title": "拾答本地服务协议"

@@ -47,6 +47,40 @@ function fit(rect: Rect, area: Rect): Rect {
 }
 
 export class WindowManager {
+  private preCodingBounds?: Rect;
+  private restoredQuestion = '';
+  private codingQuestion = '';
+
+  /** 以题目为单位记忆手动复原，增量与重答不会反复加宽。 */
+  setCodingWidth(expand: boolean, questionId = this.codingQuestion): void {
+    this.codingQuestion = questionId;
+    if (!expand) {
+      if (!this.preCodingBounds) return;
+      const area = this.displays.getDisplayMatching(this.win.getBounds()).workArea;
+      this.win.setBounds(fit(this.preCodingBounds, area));
+      this.preCodingBounds = undefined;
+      this.state.codingWidth = false;
+    } else {
+      const rect = this.win.getBounds();
+      if (this.preCodingBounds || (questionId && this.restoredQuestion === questionId) ||
+          !this.state.visible || this.win.isMaximized() ||
+          !(this.state.layout === 'compact' ||
+            (this.state.layout === 'workbench' && rect.width < 1100))) return;
+      const area = this.displays.getDisplayMatching(rect).workArea;
+      const next = fit({...rect, width: rect.width + 240}, area);
+      if (next.width <= rect.width) return;
+      this.preCodingBounds = rect;
+      this.win.setBounds(next);
+      this.state.codingWidth = true;
+    }
+    this.notify(this.snapshot());
+  }
+
+  restoreCodingWidth(): void {
+    this.restoredQuestion = this.codingQuestion;
+    this.setCodingWidth(false);
+  }
+
   private readonly positions = new Map<Layout, Placement>();
   private expanded: Layout = 'normal';
   private pointerTimer?: ReturnType<typeof setInterval>;
@@ -74,7 +108,7 @@ export class WindowManager {
 
   private remember(): void {
     if (!this.state.visible || this.win.isMinimized()) return;
-    const rect = this.win.getBounds();
+    const rect = this.preCodingBounds ?? this.win.getBounds();
     const {id, workArea} = this.displays.getDisplayMatching(rect);
     this.positions.set(this.state.layout, {displayId: id, relative: {
       ...rect, x: rect.x - workArea.x, y: rect.y - workArea.y,
@@ -115,7 +149,7 @@ export class WindowManager {
 
   private show(): void {
     if (this.win.isMinimized()) this.win.restore();
-    if (!this.state.visible && !this.win.isMaximized()) this.place();
+    if (!this.state.visible && !this.win.isMaximized() && !this.preCodingBounds) this.place();
     this.win.show();
     this.win.focus();
     this.state.visible = true;
@@ -175,6 +209,8 @@ export class WindowManager {
       case 'emergency':
         this.hide();
         this.setPassThrough(false);
+        this.preCodingBounds = undefined;
+        this.state.codingWidth = false;
         this.state.stopped = true;
         this.state.layout = 'normal';
         this.notify(this.snapshot());
@@ -203,6 +239,7 @@ export class WindowManager {
       case 'workbench':
       case 'collapsed':
         if (this.state.layout !== action) {
+          this.setCodingWidth(false);
           if (this.win.isMaximized()) this.win.unmaximize();
           this.remember();
           if (action === 'collapsed') this.expanded = this.state.layout;

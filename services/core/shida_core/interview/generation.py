@@ -6,14 +6,13 @@ from collections.abc import Callable
 from contextlib import aclosing
 
 from shida_core import models as m
-from shida_core.interview import scheduler
+from shida_core.interview import coding, scheduler
 from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.packages.manager import PackageManager
 from shida_core.prompts import layers
 from shida_core.providers.openai_llm import (
     NOT_CONFIGURED,
     GenerationError,
-    OpenAiCompatibleStreamAdapter,
 )
 from shida_core.providers.registry import Capability, ProviderRegistry
 from shida_core.storage.db import SQLiteWriter
@@ -82,17 +81,23 @@ class AnswerEngine:
         self.current_epoch = current_epoch
         self.notify = notify
 
-    async def generate(self, epoch: str, sid: str, task: m.TaskInfo) -> None:
+    async def generate(
+        self, epoch: str, sid: str, task: m.TaskInfo, batch: m.VisualSubmission | None = None,
+    ) -> None:
         """回答独占优先权而非翻译并发槽，检索、取消和异常都在作用域内。"""
         async with self.providers.answering():
-            await self._generate(epoch, sid, task, self.providers.model(Capability.CHAT))
+            try:
+                await self._generate(epoch, sid, task, batch)
+            finally:
+                if batch:
+                    batch.images.clear()
 
     async def _generate(
         self,
         epoch: str,
         sid: str,
         task: m.TaskInfo,
-        llm: OpenAiCompatibleStreamAdapter,
+        batch: m.VisualSubmission | None,
     ) -> None:
         """专稿直出优先；缺配置直接失败，不调用向量、语音或其它生成供应商。"""
         db = self.store.db
@@ -103,7 +108,9 @@ class AnswerEngine:
         if not row or epoch != self.current_epoch():
             return
         version = self.store.info(sid).package_version_id
-        package = self.packages.frozen(version)
+        visual = row["source_kind"] == "visual"
+        llm = self.providers.model(Capability.VISION if visual else Capability.CHAT)
+        package = None if row["kind"] == "coding" else self.packages.frozen(version)
         text = row["text"]
         parent = parent_text(db, sid, row["parent_question_id"])
         snapshot = json.loads(row["prompt_snapshot"])
@@ -112,6 +119,12 @@ class AnswerEngine:
         )
         status = m.TerminalStatus.COMPLETED
         error = None
+        header = coding.StemFilter()
+        # 防止兼容服务把请求体当正文回显。跨帧匹配真实图像前缀，不让整段编码进入存储。
+        prefixes = {image.data_base64[:32] for image in batch.images} if batch else set()
+        # 可能是回显开头的短后缀也暂缓交付，确认是普通文字后再放行。
+        partials = {prefix[:n] for prefix in prefixes for n in range(1, len(prefix))}
+        tail = ""
 
         def publish(delta: str) -> bool:
             """只有本次提交成功才递增本地片号；旧帧被拒绝时立刻停止读网。"""
@@ -125,7 +138,50 @@ class AnswerEngine:
             return True
 
         try:
-            if draft:
+            if row["kind"] == "coding":
+                # 代码题不进入检索分支。视觉追问仍使用原能力槽，只发送文字。
+                if visual:
+                    grant = self.store.grant_active(sid, "vision_cloud", epoch)
+                    if not grant or (batch and grant != batch.grant_version):
+                        raise GenerationError("请重新确认本场视觉授权")
+                if not llm.status().configured:
+                    raise GenerationError("请先配置视觉模型" if visual else NOT_CONFIGURED)
+                previous = db.execute(
+                    "SELECT source_text FROM task_details WHERE session_id=? AND question_id=? "
+                    "AND kind='coding' AND source_kind=? AND task_id!=? "
+                    "ORDER BY question_revision DESC,attempt DESC LIMIT 1",
+                    (sid, task.question_id if task.attempt > 1 else row["parent_question_id"],
+                     row["source_kind"], task.task_id),
+                ).fetchone()
+                stem = row["extracted_stem"] or parent
+                request = coding.messages(
+                    (stem + "\n" + text).strip() if stem != text else text,
+                    row["code_language"], snapshot.get("oneShotInstruction", ""),
+                    batch.images if batch else [], previous[0] if previous else "",
+                )
+                db.execute("UPDATE answer_tasks SET outbound_stage='sending' WHERE task_id=?",
+                           (task.task_id,))
+                response = llm.stream_multimodal(request) if batch else llm.stream(request)
+                async with aclosing(response) as stream:
+                    async for delta in stream:
+                        if prefixes:
+                            combined = tail + delta
+                            if any(prefix in combined for prefix in prefixes):
+                                raise GenerationError("视觉服务异常回显图像，已停止接收")
+                            boundary = len(combined)
+                            for start in range(max(0, boundary - 31), boundary):
+                                if combined[start:] in partials:
+                                    boundary = start
+                                    break
+                            delta, tail = combined[:boundary], combined[boundary:]
+                        visible = header.feed(delta)
+                        if visible and not publish(visible):
+                            return
+                if tail and (visible := header.feed(tail)) and not publish(visible):
+                    return
+                if not task.delta_seq:
+                    raise GenerationError("未收到代码题解答")
+            elif draft:
                 if not publish(draft):
                     return
             elif not llm.status().configured:
@@ -173,5 +229,5 @@ class AnswerEngine:
         # CancelledError 不在上述分支内：取消方先在事务内写终态，再中断网络。
         if epoch != self.current_epoch():
             return
-        if scheduler.accept_frame(self.live, epoch, sid, task, None, status, error):
+        if scheduler.accept_frame(self.live, epoch, sid, task, None, status, error, header.stem):
             self.notify()

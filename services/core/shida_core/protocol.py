@@ -27,10 +27,12 @@ def schema() -> dict:
         m.ModelDownloadStatus,
         m.InterviewPackage,
         m.LlmProviderStatus,
+        m.VisionProbe,
         m.PromptLayers,
     )
     _, document = models_json_schema(
         [
+            (m.VisualSubmission, "validation"),
             (m.CommandEnvelope, "validation"),
             *((model, "serialization") for model in outputs),
         ],
@@ -80,7 +82,7 @@ def schema() -> dict:
         "schemaVersion": m.SCHEMA_VERSION,
         "anyOf": [
             {"$ref": f"#/$defs/{model.__name__}"}
-            for model in (m.CommandEnvelope, *outputs, m.SessionInfo)
+            for model in (m.CommandEnvelope, m.VisualSubmission, *outputs, m.SessionInfo)
         ],
         **document,
     }

@@ -6,11 +6,31 @@ import type {
 } from '@shida/contracts';
 
 export type Layout = 'normal'|'workbench'|'compact'|'collapsed';
-/** 与无边框窗口共享逻辑像素高度，精简卡将操作分为两行，折叠时整条可点。 */
-export const BAR_HEIGHT = {normal: 42, workbench: 52, compact: 78, collapsed: 52};
+/** 与无边框窗口共享逻辑像素高度，精简卡将操作分为三行，折叠时整条可点。 */
+export const BAR_HEIGHT = {normal: 42, workbench: 92, compact: 118, collapsed: 52};
 export type WindowAction = Layout|'show'|'hide'|'visibility'|'passThrough'|
     'restoreClick'|'emergency'|'collapse'|'minimize'|'maximize';
+export type CaptureAction = 'full'|'region'|'multi'|'send'|'undo'|'cancel'|'replace'|'release';
+export interface CaptureDisplay {
+  id: number;
+  label: string;
+  primary: boolean;
+  width: number;
+  height: number;
+  scaleFactor: number;
+}
+export interface CaptureState {
+  phase: 'idle'|'capturing'|'sending'|'grant'|'held'|'collecting';
+  targetDisplayId: number;
+  displayNeedsConfirm: boolean;
+  mode: 'single'|'multi';
+  queuedCount: number;
+  maxCount: 4;
+  held: boolean;
+  message: string;
+}
 export interface WindowState {
+  codingWidth?: boolean;
   visible: boolean;
   layout: Layout;
   passThrough: boolean;
@@ -114,6 +134,16 @@ export interface ManagementApi {
       Promise<Record<string, string>>;
 }
 export interface DesktopApi extends ManagementApi {
+  visionStatus(): Promise<LlmProviderStatus>;
+  saveVisionConfig(input: LlmInput): Promise<LlmProviderStatus>;
+  clearVisionConfig(): Promise<LlmProviderStatus>;
+  probeVision(): Promise<import('@shida/contracts').VisionProbe>;
+  captureState(): Promise<CaptureState>;
+  capture(action: CaptureAction): Promise<void>;
+  displays(): Promise<CaptureDisplay[]>;
+  selectDisplay(id: number): Promise<void>;
+  onCapture(callback: (state: CaptureState) => void): () => void;
+  codingWidth(input: {questionId: string; expand: boolean; restore?: boolean}): Promise<void>;
   windowState(): Promise<WindowState>;
   control(action: WindowAction): Promise<void>;
   setInteractiveZone(inside: boolean): void;
