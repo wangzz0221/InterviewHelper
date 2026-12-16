@@ -1,0 +1,93 @@
+/* 工具栏不随回答滚动。窄窗改用带名称和提示的图标按钮，保留全部入口。 */
+.toolbar { padding: 0 14px; gap: 6px; }
+.bar-info { flex: 1; }
+.bar-info .spacer { min-width: 16px; }
+.toolbar time { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
+.toolbar .online, .toolbar .offline { margin: 0 0 0 5px; }
+.toolbar .segments { background: var(--pale); padding: 3px; border-radius: 7px; gap: 1px; }
+.toolbar .segments button:not([aria-pressed=true]) { background: transparent; }
+.toolbar .finish { color: white; background: #243757; text-shadow: none; }
+.toolbar .hint { position: absolute; top: 8px; left: 12px; background: #233959; color: white; z-index: 1; }
+.workspace {
+  display: grid; grid-template-columns: minmax(210px, 22%) minmax(0, 1fr) minmax(210px, 22%);
+  min-height: 0; flex: 1;
+}
+.workspace.two { grid-template-columns: minmax(175px, 25%) minmax(0, 1fr); }
+.workspace.compact { grid-template-columns: minmax(0, 1fr); }
+.workspace aside {
+  display: flex; flex-direction: column; align-items: stretch;
+  min-height: 0; overflow: auto; background: var(--sidebar); padding: 16px;
+}
+.transcript { flex: 1; display: flex; flex-direction: column; min-height: 265px; }
+.transcript + .transcript { border-top: 1px solid var(--line); padding: 14px 0; min-height: 155px; }
+.transcript h2 { font-size: 14px; }
+.transcript p { font-size: 13px; margin: 22px 0 0; color: var(--muted); }
+.qa {
+  background: var(--surface); min-height: 0; min-width: 0; overflow: auto;
+  border-inline: 1px solid var(--line);
+}
+.transcript > .row { justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.transcript .primary { font-size: 12px; padding: 6px 8px; }
+.transcript > small { margin: 0 0 8px; overflow-wrap: anywhere; }
+.transcript .selection { margin: 5px 0 9px; }
+.transcript .selection :is(small, button) { font-size: 12px; }
+.transcript .selection button { padding: 3px 0; }
+.track-status { display: flex; align-items: center; gap: 12px; font-size: 13px; margin: 10px 0; }
+.track-status meter { flex: 1; min-width: 0; height: 14px; }
+.demo button { margin: 10px 0; }
+.toolbar .mic-toggle[aria-pressed=true] { color: var(--success); }
+.bubbles { padding: 2px; }
+.bubble {
+  flex-direction: column; align-items: stretch; width: 100%; padding: 11px;
+  margin-bottom: 10px; gap: 6px; font-size: .95em; text-align: left; font-weight: 400;
+  line-height: 1.65; white-space: normal; overflow-wrap: anywhere; border-radius: 9px;
+}
+.bubble .row { justify-content: space-between; font-size: 12px; color: var(--muted); }
+.bubble .badge { padding: 1px 6px; }
+.bubble[data-final=false] .badge { color: var(--muted); background: var(--pale); }
+.bubble[data-final=true]:disabled { color: inherit; cursor: default; user-select: text; }
+.bubble.sel, .bubble.sel:not(:disabled):hover {
+  background: var(--tint); border-color: var(--blue); color: inherit;
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+.bubble.sel .badge { background: var(--primary); color: white; text-shadow: none; }
+.question { padding: 12px 20px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.question .row { gap: 5px; font-size: 14px; }
+.question button, .answer-title button { padding: 5px 8px; gap: 4px; }
+.question h2 { display: block; max-height: 14vh; overflow-y: auto; white-space: pre-wrap; }
+.recent { padding: 8px 0; flex-wrap: wrap; }
+.recent button { border: none; max-width: 100%; }
+.answer-title { padding: 12px 20px; font-size: 14px; }
+.answer { flex: 1; min-height: 65px; padding: 2px 20px 16px; overflow-wrap: anywhere; }
+.answer .empty { padding: 8vh 8px; color: var(--muted); }
+.composer { margin: 12px 18px 16px; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; }
+.composer:focus-within { border-color: var(--blue); box-shadow: 0 0 0 2px var(--tint); }
+.qa textarea { resize: none; width: 100%; font-size: 14px; line-height: 1.5; }
+.composer textarea { padding: 0 3px; border: none; outline: none; background: transparent; }
+.composer small { font-size: 12px; }
+.qa [role=alert] { padding: 4px 20px; font-size: 13px; }
+/* 精简卡沿用主进程常量的双行高度，不能靠窗口宽度猜测穿透热区。 */
+.toolbar[data-layout=compact] { flex-wrap: wrap; justify-content: space-between; gap: 0 3px; }
+.toolbar[data-layout=compact] .bar-info { flex: 0 0 100%; }
+.toolbar[data-layout=compact] .pass-note { display: none; }
+@media (max-width: 1360px) {
+  .toolbar .pass-note { display: none; }
+}
+@media (max-width: 1120px) {
+  .toolbar button span { display: none; }
+  .toolbar .appearance label span { display: none; }
+}
+@media (max-width: 820px) {
+  .toolbar { padding: 0 8px; gap: 3px; }
+  .toolbar .appearance input { width: 64px; }
+  .workspace aside { padding: 10px; }
+  .transcript .primary { padding-inline: 5px; }
+}
+@media (max-width: 650px) {
+  .toolbar { padding: 0 6px; gap: 3px; font-size: 12px; }
+  .toolbar button { padding: 6px; font-size: 12px; gap: 3px; }
+  .toolbar .online, .toolbar .offline { margin: 0; }
+  .question { padding: 8px 12px; }
+  .answer-title { padding: 8px 12px; }
+  .composer { margin: 8px 12px; padding: 6px; }
+}

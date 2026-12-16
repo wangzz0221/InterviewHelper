@@ -1,0 +1,16 @@
+{
+  "name": "@shida/contracts",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"},
+    "./protocol.json": "./protocol.json"
+  },
+  "scripts": {
+    "test": "tsc && node --test tests/protocol.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "devDependencies": {"typescript": "^5.9.3"}
+}

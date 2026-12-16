@@ -1,0 +1,11 @@
+{
+  "name": "shida-monorepo",
+  "private": true,
+  "workspaces": ["contracts", "packages/*", "apps/*"],
+  "scripts": {
+    "start:desktop": "npm start --workspace=@shida/desktop",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  }
+}

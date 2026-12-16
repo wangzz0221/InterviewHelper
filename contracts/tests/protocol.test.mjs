@@ -1,0 +1,73 @@
+/** 比较实际构建产物与 Python 导出的共享协议，阻止枚举静默漂移。 */
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+
+import * as contracts from '../dist/index.js';
+
+const protocol = JSON.parse(
+    readFileSync(new URL('../protocol.json', import.meta.url), 'utf8'));
+
+test('运行时协议版本和数据版本一致', () => {
+  assert.equal(contracts.PROTOCOL_VERSION, protocol.protocolVersion);
+  assert.equal(contracts.SCHEMA_VERSION, protocol.schemaVersion);
+  assert.equal(protocol.schemaVersion, 3);
+});
+
+test('M3 四类命令、持久事件及快照字段完整，配置不暴露凭据', () => {
+  const defs = protocol.$defs;
+  for (const type of ['Session.SetMode', 'Question.Confirm', 'Question.Dismiss',
+    'Translation.SetEnabled']) {
+    assert.ok(defs.CommandEnvelope.discriminator.mapping[type]);
+  }
+  for (const type of ['Session.ModeChanged', 'Candidate.Updated', 'Translation.StateChanged',
+    'Transcript.Translated']) {
+    const name = defs.EventEnvelope.discriminator.mapping[type].split('/').pop();
+    assert.ok(defs[name].required.includes('committedSeq'));
+    assert.equal(defs[name].properties.schemaVersion.const, 3);
+  }
+  for (const field of ['translation', 'translations', 'candidates', 'triggerMode']) {
+    assert.ok(defs.Snapshot.required.includes(field));
+  }
+  assert.equal(defs.AsrProviderStatus.properties.silenceDurationMs.default, 800);
+  for (const name of ['SessionConfig', 'SessionInfo', 'Snapshot']) {
+    assert.equal(defs[name].properties.useAllDocuments.default, false);
+  }
+  assert.ok(defs.ModelDownloadStatus.required.includes('downloadedBytes'));
+  assert.ok(defs.Answer.required.includes('citations'));
+  assert.deepEqual(defs.SessionInfo.properties.triggerMode.enum, ['auto', 'semi', 'manual']);
+  for (const name of ['EmbeddingProviderStatus', 'LlmProviderStatus']) {
+    assert.equal('apiKey' in defs[name].properties, false);
+  }
+  for (const name of ['InterviewPackage', 'DocumentChunk', 'DocumentSummary', 'PromptLayers',
+    'MatrixRow', 'ProjectCard', 'HotwordRule', 'PredictedQa', 'SelfIntroDrafts']) {
+    assert.equal(defs[name].additionalProperties, false);
+  }
+});
+
+test('音轨与字幕命令、快照及瞬态事件的游标约束', () => {
+  const defs = protocol.$defs;
+  const commands = defs.CommandEnvelope.discriminator.mapping;
+  for (const type of ['Track.Start', 'Track.Stop', 'Track.SetTranscription', 'Transcript.Correct']) {
+    assert.ok(commands[type]);
+  }
+  assert.equal(defs.TranscriptionPayload.properties.source.const, 'mic');
+  assert.deepEqual(defs.TrackState.properties.source.enum, ['system', 'mic']);
+  assert.deepEqual(defs.TrackState.properties.status.enum,
+      ['idle', 'starting', 'running', 'reconnecting', 'stopped', 'error']);
+  for (const field of ['tracks', 'segments']) assert.ok(defs.Snapshot.required.includes(field));
+  for (const type of ['Track.StateChanged', 'Transcript.Finalized', 'Transcript.Corrected',
+    'Track.Level', 'Transcript.Partial']) {
+    const name = defs.EventEnvelope.discriminator.mapping[type].split('/').pop();
+    const committed = !['Track.Level', 'Transcript.Partial'].includes(type);
+    assert.equal(defs[name].required.includes('committedSeq'), committed);
+    assert.equal('committedSeq' in defs[name].properties, committed);
+    assert.equal(defs[name].additionalProperties, false);
+  }
+});
+
+for (const name of ['ErrorCode', 'TerminalStatus', 'ContentFormat']) {
+  test(name + ' 与共享 JSON 枚举逐项一致', () => {
+    assert.deepEqual(Object.values(contracts[name]), protocol.$defs[name].enum);
+  });
+}

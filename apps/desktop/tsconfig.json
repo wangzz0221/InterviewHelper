@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "verbatimModuleSyntax": true,
+    "types": ["node", "react", "vite/client"],
+    "paths": {
+      "@shida/contracts": ["../../contracts/src/index.ts"],
+      "@shida/answer-view": ["../../packages/answer-view/src/index.ts"],
+      "@shida/answer-view/styles.css": ["../../packages/answer-view/src/styles.css"]
+    }
+  },
+  "include": ["src", "test", "vite.config.ts"]
+}

@@ -1,0 +1,100 @@
+/* 颜色跟随宿主主题；不修改全局元素，也不为正文建立第二个纵向滚动区域。 */
+.answer-view {
+  --av-rule: color-mix(in srgb, currentColor 18%, transparent);
+  --av-tint: color-mix(in srgb, currentColor 5%, transparent);
+  --av-accent: color-mix(in srgb, currentColor 40%, #368ed6);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.answer-view,
+.answer-view *,
+.answer-view .av-body {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.answer-view .av-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35em;
+  font-size: .875em;
+  user-select: none;
+}
+
+.answer-view button {
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  border: 1px solid var(--av-rule);
+  border-radius: .4em;
+  padding: .15em .65em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.answer-view button:is(:hover, [aria-pressed="true"]) {
+  background: var(--av-tint);
+  border-color: var(--av-accent);
+}
+
+.answer-view .av-link {
+  padding: 0;
+  border: 0;
+  color: var(--av-accent);
+  text-decoration: underline;
+  text-align: start;
+}
+
+.answer-view .av-body { margin-block-start: .75em; }
+.answer-view :is(p, ul, ol, blockquote, pre) { margin: .6em 0; }
+.answer-view :is(ul, ol) { padding-inline-start: 1.6em; }
+.answer-view :is(h1, h2, h3, h4, h5, h6) { margin: 1em 0 .4em; line-height: 1.35; }
+.answer-view h1 { font-size: 1.4em; }
+.answer-view h2 { font-size: 1.25em; }
+.answer-view h3 { font-size: 1.1em; }
+.answer-view blockquote { border-inline-start: .22em solid var(--av-rule); padding-inline-start: 1em; }
+.answer-view :is(code, pre, .av-language) { font-family: ui-monospace, Consolas, monospace; }
+.answer-view :not(pre) > code { background: var(--av-tint); padding: .1em .25em; }
+.answer-view :not(pre) > code, .answer-view .av-literal { white-space: pre-wrap; }
+
+.answer-view .av-code,
+.answer-view .av-table-scroll {
+  border-radius: .55em;
+  border: 1px solid var(--av-rule);
+  margin-block: .85em;
+}
+
+.answer-view .av-code .av-tools { background: var(--av-tint); padding: .45em .8em; }
+.answer-view .av-language { margin-inline-end: auto; }
+
+/* 两个横向滚动边界彼此独立，代码工具条不跟随源码横移。 */
+.answer-view .av-code-scroll,
+.answer-view .av-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.answer-view .av-code-scroll {
+  margin: 0;
+  padding: .8em 1em;
+  white-space: pre;
+  tab-size: 4;
+  line-height: 1.5;
+}
+
+.answer-view .av-code-scroll.av-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-view table { border-collapse: collapse; min-width: 100%; max-width: none; }
+.answer-view :is(th, td) {
+  padding: .4em .8em;
+  border: 1px solid var(--av-rule);
+  text-align: start;
+  white-space: nowrap;
+}
+.answer-view th { background: var(--av-tint); }
+.answer-view .av-keyword, .answer-view .av-tag { color: var(--av-accent); font-weight: 600; }
+.answer-view .av-string { color: color-mix(in srgb, currentColor 45%, #1aa577); }
+.answer-view .av-number { color: color-mix(in srgb, currentColor 45%, #df8436); }
+.answer-view .av-comment { opacity: .78; font-style: italic; }

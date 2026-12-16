@@ -1,0 +1,206 @@
+/** 单业务窗只接受自身顶层文档的请求；敏感异常不得通过 IPC 序列化。 */
+import {randomUUID} from 'node:crypto';
+import {BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
+import type {ManagementApi} from '../bridge';
+import {extensions, validId} from './management';
+import type {CommandEnvelope} from '@shida/contracts';
+import type {AsrInput, Binding, BusinessType, WindowAction} from '../bridge';
+import {CredentialError} from './credentials';
+import type {CoreSupervisor} from './coreSupervisor';
+import type {WindowManager} from './windowManager';
+
+const allowed = new Set<BusinessType>([
+  'Session.Preflight', 'Session.Start', 'Session.End', 'Question.Ask', 'Question.Edit',
+  'Answer.Retry', 'Answer.Cancel',
+  'Session.SetMode', 'Question.Confirm', 'Question.Dismiss', 'Translation.SetEnabled',
+  'Track.Start', 'Track.Stop', 'Track.SetTranscription', 'Transcript.Correct',
+]);
+
+function sessionId(id: unknown): string {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+    throw new Error('会话标识无效');
+  }
+  return id;
+}
+
+/** 只保存路由所需的活动标识，不在桌面侧重建业务状态机。 */
+export class SessionRoute {
+  active?: string;
+  private generation = 0;
+  private pending?: Promise<void>;
+
+  constructor(private readonly core: CoreSupervisor) {}
+
+  async stop(): Promise<void> {
+    ++this.generation;
+    this.core.unsubscribeSession();
+    const id = this.active;
+    if (!id || this.pending) return this.pending;
+    this.pending = this.cancel(id).finally(() => { this.pending = undefined; });
+    return this.pending;
+  }
+
+  private async cancel(id: string): Promise<void> {
+    try {
+      await this.core.command({
+        type: 'Session.EmergencyStop', sessionId: id, commandId: randomUUID(), payload: {},
+      });
+      if (this.active === id) this.active = undefined;
+    } finally {
+      await this.core.check();
+    }
+  }
+
+  async execute(command: CommandEnvelope<BusinessType>,
+      windows: Pick<WindowManager, 'started'|'snapshot'|'control'>) {
+    if (!allowed.has(command.type) || this.pending) throw new Error('命令不可用');
+    const generation = this.generation;
+    if (command.type === 'Session.Start') {
+      const receipt = await this.core.command<'Session.Start'>(command);
+      // 紧停可能先于启动回执发生。迟到的会话必须取消，绝不能让工作台重新出现。
+      if (generation !== this.generation) {
+        await this.cancel(receipt.sessionId);
+        throw new Error('启动已中止');
+      }
+      this.active = receipt.sessionId;
+      windows.started();
+      return receipt;
+    }
+    if (command.type !== 'Session.Preflight' &&
+        (windows.snapshot().stopped || sessionId(command.sessionId) !== this.active)) {
+      throw new Error('会话未激活');
+    }
+    const receipt = await this.core.command(command);
+    if (command.type === 'Session.End' && generation === this.generation) {
+      this.active = undefined;
+      this.core.unsubscribeSession();
+      windows.control('normal');
+    }
+    return receipt;
+  }
+}
+
+export function registerIpc(contents: WebContents, url: string, windows: WindowManager,
+    bindings: Binding[], core: CoreSupervisor, route: SessionRoute): void {
+  function trusted(event: IpcMainInvokeEvent|IpcMainEvent): boolean {
+    return event.sender === contents && event.senderFrame === contents.mainFrame &&
+        event.senderFrame?.url === url;
+  }
+
+  function handle<T>(channel: string, run: (value: T) => unknown): void {
+    ipcMain.handle(channel, async (event, value: T) => {
+      if (!trusted(event)) throw new Error('来源无效');
+      try {
+        return await run(value);
+      } catch (error) {
+        // 仅允许预定义的配置错误码穿过桥，禁止转发驱动、文件和请求的原始异常。
+        if (error instanceof CredentialError) throw new Error(error.code);
+        throw new Error('操作失败，请检查本机服务或刷新会话');
+      }
+    });
+  }
+
+  handle('window:state', () => windows.snapshot());
+  handle<WindowAction>('window:control', action => windows.control(action));
+  // 仅接受本窗顶层工具条的命中状态，不允许渲染器指定任意屏幕坐标或区域。
+  ipcMain.on('window:pointer-zone', (event, inside: unknown) => {
+    if (trusted(event) && typeof inside === 'boolean') windows.setInteractiveZone(inside);
+  });
+  handle('window:keys', () => bindings);
+  handle('core:runtime', () => core.runtime());
+  handle('audio:devices', () => core.audioDevices());
+  handle('asr:status', () => core.asr.status());
+  handle<AsrInput>('asr:save', input => core.asr.save(input));
+  handle('asr:clear', () => core.asr.clear());
+
+  // 仅在受信顶层窗口发起请求后才打开原生选择器；绝不拼接渲染器给出的路径。
+  async function choose(folder: boolean) {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (!win) throw new Error('窗口不可用');
+    const result = await dialog.showOpenDialog(win, folder ? {properties: ['openDirectory']} : {
+      properties: ['openFile'], filters: [{name: '文档', extensions}],
+    });
+    return result.canceled ? undefined : result.filePaths[0];
+  }
+  // 链接永远由主进程决定，即使直接伪造 IPC 参数也不能选择任意外部协议或地址。
+  const BGE_MODEL_URL = 'https://huggingface.co/BAAI/bge-small-zh-v1.5';
+  const api: ManagementApi = {
+    openBgeModelPage: () => shell.openExternal(BGE_MODEL_URL),
+    ...core.management,
+    llmStatus: () => core.llm.status(),
+    saveLlmConfig: input => core.llm.save(input),
+    clearLlmConfig: () => core.llm.clear(),
+    embeddingStatus: () => core.embedding.status(),
+    saveEmbeddingConfig: input => core.embedding.save(input),
+    clearEmbeddingConfig: () => core.embedding.clear(),
+    pickLocalDir: async () => {
+      const path = await choose(true);
+      return path ? core.embedding.save({mode: 'local'}, path) : null;
+    },
+    pickAndImportDocument: async input => {
+      // TypeScript 类型不能替代 IPC 运行时校验；含路径或字节的请求在打开窗口之前拒绝。
+      if (!input || Object.keys(input).some(key => !['docKind', 'title', 'cloudConsent', 'bindPackageId'].includes(key)) ||
+          (input.bindPackageId !== undefined && !validId(input.bindPackageId)) ||
+          !['resume', 'project', 'jd', 'knowledge', 'qa'].includes(input.docKind) ||
+          (input.title !== undefined && typeof input.title !== 'string') ||
+          (input.cloudConsent !== undefined && typeof input.cloudConsent !== 'boolean')) {
+        throw new CredentialError('FILE_INVALID');
+      }
+      const path = await choose(false);
+      return path ? core.importFile(path, input) : null;
+    },
+  };
+  handle('asr:probe', api.probeAsr);
+  handle('embedding:downloadStatus', api.modelDownloadStatus);
+  handle('embedding:startDownload', api.startModelDownload);
+  handle('embedding:cancelDownload', api.cancelModelDownload);
+  handle('embedding:openModelPage', api.openBgeModelPage);
+  handle('llm:status', api.llmStatus);
+  handle('llm:save', api.saveLlmConfig);
+  handle('llm:clear', api.clearLlmConfig);
+  handle('llm:probe', api.probeLlm);
+  handle('embedding:status', api.embeddingStatus);
+  handle('embedding:save', api.saveEmbeddingConfig);
+  handle('embedding:clear', api.clearEmbeddingConfig);
+  handle('embedding:pickLocalDir', api.pickLocalDir);
+  handle('library:list', api.listDocuments);
+  handle('library:importText', api.importTextDocument);
+  handle('library:pickAndImport', api.pickAndImportDocument);
+  handle('library:detail', api.getDocumentDetail);
+  handle('library:consent', api.setDocumentConsent);
+  handle('library:revoke', api.revokeDocument);
+  handle('library:delete', api.deleteDocument);
+  handle('library:preview', api.previewIndexRebuild);
+  handle('library:rebuild', api.rebuildIndex);
+  handle('library:cancel', api.cancelIndexRebuild);
+  handle('library:search', api.searchLibrary);
+  handle('packages:list', api.listPackages);
+  handle('packages:get', api.getPackage);
+  handle('packages:create', api.createPackage);
+  handle('packages:update', api.updatePackage);
+  handle('packages:duplicate', api.duplicatePackage);
+  handle('packages:delete', api.deletePackage);
+  handle('packages:analyze', api.analyzePackage);
+  handle('prompts:get', api.getPrompts);
+  handle('prompts:save', api.savePrompts);
+  handle('prompts:preview', api.previewPrompts);
+  handle('core:sessions', async () => {
+    const rows = await core.sessions();
+    // 启动回执超时后仍可能已经落库；先让紧停能路由到实际会话，再交给界面显示。
+    const active = rows.find(row => row.status === 'active');
+    if (active && !route.active && !windows.snapshot().stopped) route.active = active.sessionId;
+    return rows;
+  });
+  handle('core:snapshot', id => core.snapshot(sessionId(id)));
+  handle<CommandEnvelope<BusinessType>>('core:command', command => route.execute(command, windows));
+  ipcMain.on('core:subscribe', (event, id: unknown) => {
+    if (!trusted(event) || typeof id !== 'string' ||
+        id !== route.active || windows.snapshot().stopped) return;
+    core.subscribe(id, update => {
+      if (!contents.isDestroyed()) contents.send('core:update', update);
+    });
+  });
+  ipcMain.on('core:unsubscribe', (event, id: unknown) => {
+    if (trusted(event) && id === route.active) core.unsubscribeSession();
+  });
+}

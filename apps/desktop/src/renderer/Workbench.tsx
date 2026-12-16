@@ -1,0 +1,249 @@
+/** 保持同一个工作台实例；窄窗、精简和折叠只改变可见分区，不重建编辑器。 */
+import {modes, ModeSelect} from './InterviewFields';
+import type {CommandReceipt, Language, SessionInfo, Snapshot, TriggerMode} from '@shida/contracts';
+import {
+  Camera, ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
+  Mic, MicOff, PanelRightClose, RectangleHorizontal, ShieldAlert, Square,
+} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
+import type {WindowState} from '../bridge';
+import {AppearanceControls, PassThroughControl, WindowBar} from './Appearance';
+import {QuestionPanel} from './QuestionPanel';
+import {project, trackActive, type ViewSnapshot} from './stream';
+import {TranscriptPanel} from './TranscriptPanel';
+import {useQuestionActions} from './useQuestionActions';
+
+function Timer({start}: {start: string}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(start)) / 1000));
+  return <time>{String(Math.floor(seconds / 60)).padStart(2, '0')}:
+    {String(seconds % 60).padStart(2, '0')}</time>;
+}
+
+interface ToolbarProps {
+  state: WindowState;
+  online: boolean;
+  start?: string;
+  end?: () => void;
+  busy?: boolean;
+  interview?: {
+    session: Snapshot;
+    busy: boolean;
+    mode: (mode: TriggerMode) => void;
+    translate: (value: Language|'off') => void;
+  };
+  mic?: {enabled: boolean; busy: boolean; toggle: () => void};
+}
+
+/** 穿透热区只有顶栏高，循环按钮不依赖越过边界的原生弹出菜单。 */
+function CycleControls({interview, full}: {
+  interview: NonNullable<ToolbarProps['interview']>; full: boolean;
+}) {
+  const {session: {triggerMode, translation}, busy, mode, translate} = interview;
+  const nextMode = {auto: 'semi', semi: 'manual', manual: 'auto'} as const;
+  const target = translation.enabled ? translation.targetLanguage : 'off';
+  return <>
+    <button disabled={busy} title="点击切换问答触发模式" aria-label={'问答触发模式：' + modes[triggerMode]}
+        onClick={() => mode(nextMode[triggerMode])}>{modes[triggerMode]}</button>
+    {full && <button disabled={busy} title="点击切换实时翻译：关 → 中文 → 英文"
+        onClick={() => translate(target === 'off' ? 'zh-CN' : target === 'zh-CN' ? 'en-US' : 'off')}>
+      翻译：{target === 'off' ? '关' : target === 'zh-CN' ? '中' : '英'}</button>}
+  </>;
+}
+
+export function Toolbar({state, online, start, end, busy, mic, interview}: ToolbarProps) {
+  const {control} = window.shida;
+  const collapsed = state.layout === 'collapsed';
+  const [hint, setHint] = useState(false);
+  useEffect(() => {
+    if (!hint) return;
+    const timer = setTimeout(() => setHint(false), 2500);
+    return () => clearTimeout(timer);
+  }, [hint]);
+
+  return <WindowBar state={state}>
+    <div className="bar-info">
+      {start ? <Timer start={start}/> : <strong>拾答</strong>}
+      <span className={online ? 'online' : 'offline'} title="本机服务">
+        {online ? '已连接' : '未连接'}</span>
+      {state.passThrough && <span className="pass-note">工具条可点 · 正文穿透中</span>}
+      <div className="spacer"/>
+      {interview && !collapsed && state.passThrough &&
+        <CycleControls interview={interview} full={state.layout === 'workbench'}/>}
+      {interview && !collapsed && !state.passThrough && <ModeSelect value={interview.session.triggerMode}
+          change={interview.mode} disabled={interview.busy}/>}
+      {interview && !state.passThrough && state.layout === 'workbench' && <select aria-label="实时翻译"
+          title="仅翻译新系统声定稿，切换至精简或折叠将关闭翻译"
+          value={interview.session.translation.enabled ? interview.session.translation.targetLanguage : 'off'}
+          disabled={interview.busy} onChange={e => interview.translate(e.target.value as Language|'off')}>
+        <option value="off">实时翻译：关</option>
+        <option value="zh-CN">翻译：开 · 中</option>
+        <option value="en-US">翻译：开 · 英</option>
+      </select>}
+      <AppearanceControls/>
+    </div>
+    <button title="全屏截图" aria-label="全屏截图" onClick={() => setHint(true)}>
+      <Camera/><span>全屏截图</span></button>
+    <button title="隐藏 · Ctrl+Shift+H" aria-label="隐藏" onClick={() => void control('hide')}>
+      <EyeOff/><span>隐藏</span></button>
+    <PassThroughControl enabled={state.passThrough}/>
+    {mic && <button className="mic-toggle" aria-pressed={mic.enabled}
+        aria-label={'本人转写：' + (mic.enabled ? '开' : '关')}
+        title={mic.enabled ? '关闭本人转写并释放麦克风' : '开启麦克风并向已配置的语音服务发送音频'}
+        disabled={mic.busy} onClick={mic.toggle}>
+      {mic.enabled ? <Mic/> : <MicOff/>}<span>本人转写：</span>{mic.enabled ? '开' : '关'}
+    </button>}
+    {start && <div className="segments">
+      <button title="完整" aria-label="完整" aria-pressed={state.layout === 'workbench'}
+          onClick={() => void control('workbench')}><Columns3/><span>完整</span></button>
+      <button title="精简" aria-label="精简" aria-pressed={state.layout === 'compact'}
+          onClick={() => void control('compact')}><RectangleHorizontal/><span>精简</span></button>
+    </div>}
+    <button title="折叠 / 展开 · Ctrl+Alt+M" aria-label={collapsed ? '展开' : '折叠'}
+        onClick={() => void control('collapse')}>
+      {collapsed ? <ChevronsUpDown/> : <ChevronsDownUp/>}<span>{collapsed ? '展开' : '折叠'}</span>
+    </button>
+    <button className="danger" aria-label="紧急停止" title="紧急停止 · Ctrl+Alt+X"
+        onClick={() => void control('emergency')}><ShieldAlert/><span>紧急停止</span></button>
+    {end && <button className="finish" title="结束面试" aria-label="结束面试"
+        disabled={busy} onClick={end}><Square/><span>结束面试</span></button>}
+    {hint && <button role="status" className="hint" onClick={() => setHint(false)}>
+      截图功能将在 D4 开放，本次未取图</button>}
+  </WindowBar>;
+}
+
+interface WorkbenchProps {
+  initial: Snapshot;
+  state: WindowState;
+  online: boolean;
+  startingAudio: boolean;
+  audioWarning: string;
+  onEnd: (summary: SessionInfo) => void;
+}
+
+export function Workbench({initial, state, online, onEnd, startingAudio, audioWarning}: WorkbenchProps) {
+  const [session, setSession] = useState<ViewSnapshot>(initial);
+  const [wide, setWide] = useState(window.innerWidth >= 1100);
+  const [folded, setFolded] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [error, setError] = useState('');
+  const [micBusy, setMicBusy] = useState(false);
+  const [micReceipt, setMicReceipt] = useState<CommandReceipt<'Track.SetTranscription'>>();
+  const [micError, setMicError] = useState('');
+  const compact = state.layout === 'compact';
+  const three = wide && !folded && !compact;
+  const id = initial.sessionId;
+  // 快捷开关回执可能先于事件：只用于显示，不改写有序投影，否则关麦前的最后定稿会被丢弃。
+  const mic = micReceipt && micReceipt.committedSeq > session.committedSeq ?
+      micReceipt.result : session.tracks.find(track => track.source === 'mic');
+  const system = session.tracks.find(track => track.source === 'system');
+  const enabled = trackActive(mic);
+  const segments = useMemo(() => {
+    const partials = session.partials?.filter(item => item.source !== 'mic' ||
+        (item.trackEpoch === mic?.trackEpoch && mic.status === 'running')) ?? [];
+    return [...session.segments, ...partials].sort((a, b) => a.startMs - b.startMs);
+  }, [session.segments, session.partials, mic?.trackEpoch, mic?.status]);
+  const demoAllowed = !startingAudio && !enabled && !trackActive(system) && !segments.length;
+  const self = <TranscriptPanel source="mic" track={mic} segments={segments}/>;
+  const actions = useQuestionActions(id, ending || !online || !connected || session.status !== 'active');
+
+  useEffect(() => {
+    const resize = () => setWide(window.innerWidth >= 1100);
+    window.addEventListener('resize', resize);
+    const off = window.shida.subscribe(id, update => {
+      if (update.kind === 'connection') setConnected(update.connected);
+      setSession(previous => project(previous, update));
+    });
+    return () => { off(); window.removeEventListener('resize', resize); };
+  }, [id]);
+
+  const [changing, setChanging] = useState(false);
+  const [settingError, setSettingError] = useState('');
+  const hidden = compact || state.layout === 'collapsed';
+  // 即使切换布局来自全局热键，也要停掉后续收费请求，不在返回工作台时自动重启。
+  // 控件只读有序事件投影，不让稍后到达的回执覆盖更高序号。
+  useEffect(() => {
+    if (!hidden || !session.translation.enabled || !online || session.status !== 'active') return;
+    void window.shida.command<'Translation.SetEnabled'>({
+      commandId: crypto.randomUUID(), sessionId: id, type: 'Translation.SetEnabled',
+      payload: {enabled: false},
+    }).catch(() => setSettingError('未确认翻译关闭，请返回完整布局检查或紧急停止。'));
+  }, [id, hidden, online, session.translation.enabled, session.status]);
+
+  async function change(value: TriggerMode|Language|'off') {
+    setChanging(true);
+    setSettingError('');
+    try {
+      const base = {commandId: crypto.randomUUID(), sessionId: id};
+      if (value === 'auto' || value === 'semi' || value === 'manual') {
+        await window.shida.command<'Session.SetMode'>({...base, type: 'Session.SetMode',
+          payload: {triggerMode: value}});
+      } else {
+        await window.shida.command<'Translation.SetEnabled'>({...base, type: 'Translation.SetEnabled',
+          payload: value === 'off' ? {enabled: false} : {enabled: true, targetLanguage: value}});
+      }
+    } catch {
+      setSettingError('模式切换未确认，请检查本机服务。');
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  async function toggleMic() {
+    setMicBusy(true);
+    setMicError('');
+    try {
+      const receipt = await window.shida.command<'Track.SetTranscription'>({
+        commandId: crypto.randomUUID(), sessionId: id, type: 'Track.SetTranscription',
+        payload: {source: 'mic', enabled: !enabled,
+          ...(!enabled && mic?.deviceId ? {deviceId: mic.deviceId} : {})},
+      });
+      setMicReceipt(receipt);
+    } catch {
+      setMicError(enabled ? '未确认麦克风关闭，请检查音轨状态或紧急停止。' :
+        '本人转写开启失败，请检查豆包配置、设备和连接。');
+    } finally {
+      setMicBusy(false);
+    }
+  }
+
+  async function end() {
+    setEnding(true);
+    try {
+      const receipt = await window.shida.command<'Session.End'>({
+        commandId: crypto.randomUUID(), type: 'Session.End', sessionId: id, payload: {},
+      });
+      onEnd(receipt.result);
+    } catch {
+      setEnding(false);
+      setError('尚未确认结束，请检查服务连接。');
+    }
+  }
+  return <>
+    <Toolbar state={state} online={online && connected} start={session.startedAt}
+        interview={{session, busy: changing || ending || !online || !connected,
+          mode: value => void change(value), translate: value => void change(value)}}
+        busy={ending || startingAudio} end={() => void end()}
+        mic={{enabled, busy: micBusy || startingAudio || ending || (!enabled && (!online || !connected)),
+          toggle: () => void toggleMic()}}/>
+    <div hidden={state.layout === 'collapsed'} className={'workspace ' +
+        (compact ? 'compact' : three ? 'three' : 'two')}>
+      {/* 精简布局只隐藏左侧面板，避免丢失已选但尚未发送的片段。 */}
+      <aside hidden={compact}>
+        <TranscriptPanel source="system" track={system} translations={session.translations} segments={segments} demoAllowed={demoAllowed}
+            disabled={actions.blocked || actions.edit !== undefined} ask={actions.ask}/>
+        {!three && self}
+        {wide && folded && <button onClick={() => setFolded(false)}><Maximize2/>展开本人栏</button>}
+      </aside>
+      <QuestionPanel session={session} actions={actions} error={error || settingError || micError || audioWarning}/>
+      {three && <aside>{self}
+        <button onClick={() => setFolded(true)}><PanelRightClose/>收起本人栏</button>
+      </aside>}
+    </div>
+  </>;
+}

@@ -1,0 +1,4279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "protocolVersion": "1.0",
+  "schemaVersion": 3,
+  "anyOf": [
+    {
+      "$ref": "#/$defs/CommandEnvelope"
+    },
+    {
+      "$ref": "#/$defs/RuntimeInfo"
+    },
+    {
+      "$ref": "#/$defs/CommandReceipt"
+    },
+    {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    {
+      "$ref": "#/$defs/EventEnvelope"
+    },
+    {
+      "$ref": "#/$defs/Snapshot"
+    },
+    {
+      "$ref": "#/$defs/AudioDevices"
+    },
+    {
+      "$ref": "#/$defs/AsrProviderStatus"
+    },
+    {
+      "$ref": "#/$defs/DocumentSummary"
+    },
+    {
+      "$ref": "#/$defs/DocumentChunk"
+    },
+    {
+      "$ref": "#/$defs/EmbeddingProviderStatus"
+    },
+    {
+      "$ref": "#/$defs/ModelDownloadStatus"
+    },
+    {
+      "$ref": "#/$defs/InterviewPackage"
+    },
+    {
+      "$ref": "#/$defs/LlmProviderStatus"
+    },
+    {
+      "$ref": "#/$defs/PromptLayers"
+    },
+    {
+      "$ref": "#/$defs/SessionInfo"
+    }
+  ],
+  "$defs": {
+    "Answer": {
+      "additionalProperties": false,
+      "description": "快照保留完整原文而非渲染结果。",
+      "properties": {
+        "questionId": {
+          "title": "Questionid",
+          "type": "string"
+        },
+        "questionVersionId": {
+          "title": "Questionversionid",
+          "type": "string"
+        },
+        "questionRevision": {
+          "title": "Questionrevision",
+          "type": "integer"
+        },
+        "answerVersionId": {
+          "title": "Answerversionid",
+          "type": "string"
+        },
+        "taskId": {
+          "title": "Taskid",
+          "type": "string"
+        },
+        "attempt": {
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "deltaSeq": {
+          "title": "Deltaseq",
+          "type": "integer"
+        },
+        "contentFormat": {
+          "$ref": "#/$defs/ContentFormat"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "running",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/TerminalStatus"
+            }
+          ],
+          "title": "Status"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errormessage"
+        },
+        "promptSnapshot": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promptsnapshot"
+        },
+        "sourceText": {
+          "title": "Sourcetext",
+          "type": "string"
+        }
+      },
+      "required": [
+        "questionId",
+        "questionVersionId",
+        "questionRevision",
+        "answerVersionId",
+        "taskId",
+        "attempt",
+        "deltaSeq",
+        "contentFormat",
+        "status",
+        "citations",
+        "sourceText"
+      ],
+      "title": "Answer",
+      "type": "object"
+    },
+    "AskCommand": {
+      "additionalProperties": false,
+      "description": "新增手动问题。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Question.Ask",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/AskPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "AskCommand",
+      "type": "object"
+    },
+    "AskPayload": {
+      "additionalProperties": false,
+      "description": "省略 mock 时真实生成；显式对象走本地模拟，null 只登记任务。",
+      "properties": {
+        "parentQuestionId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parentquestionid"
+        },
+        "oneShotInstruction": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oneshotinstruction"
+        },
+        "segmentIds": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^\\S{1,128}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segmentids"
+        },
+        "text": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        },
+        "contentFormat": {
+          "$ref": "#/$defs/ContentFormat",
+          "default": "auto"
+        },
+        "mock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MockStream"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "AskPayload",
+      "type": "object"
+    },
+    "AsrProviderStatus": {
+      "additionalProperties": false,
+      "description": "可展示的配置状态，永远不含明文凭据。",
+      "properties": {
+        "configured": {
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "maskedKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maskedkey"
+        },
+        "endpoint": {
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "silenceDurationMs": {
+          "default": 800,
+          "maximum": 3000,
+          "minimum": 200,
+          "title": "Silencedurationms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "configured",
+        "endpoint",
+        "model",
+        "silenceDurationMs"
+      ],
+      "title": "AsrProviderStatus",
+      "type": "object"
+    },
+    "AudioDevice": {
+      "additionalProperties": false,
+      "description": "只暴露设备索引和采集格式，不暴露系统路径。",
+      "properties": {
+        "deviceId": {
+          "title": "Deviceid",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "input",
+            "loopback"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "isDefault": {
+          "title": "Isdefault",
+          "type": "boolean"
+        },
+        "sampleRate": {
+          "exclusiveMinimum": 0,
+          "title": "Samplerate",
+          "type": "integer"
+        },
+        "channels": {
+          "exclusiveMinimum": 0,
+          "title": "Channels",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deviceId",
+        "name",
+        "kind",
+        "isDefault",
+        "sampleRate",
+        "channels"
+      ],
+      "title": "AudioDevice",
+      "type": "object"
+    },
+    "AudioDevices": {
+      "additionalProperties": false,
+      "description": "没有可用设备时附带可展示的原因。",
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/AudioDevice"
+          },
+          "title": "Devices",
+          "type": "array"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "title": "AudioDevices",
+      "type": "object"
+    },
+    "CancelCommand": {
+      "additionalProperties": false,
+      "description": "取消指定任务。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Answer.Cancel",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/CancelPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "CancelCommand",
+      "type": "object"
+    },
+    "CancelPayload": {
+      "additionalProperties": false,
+      "description": "取消精确定位任务，不以当前展示的问题推测。",
+      "properties": {
+        "taskId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Taskid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "title": "CancelPayload",
+      "type": "object"
+    },
+    "CandidateEvent": {
+      "additionalProperties": false,
+      "description": "候选状态可按游标回放。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Candidate.Updated",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/QuestionCandidate"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "CandidateEvent",
+      "type": "object"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "保存证据原貌，撤销标志在读出时按实时权限计算。",
+      "properties": {
+        "citationIndex": {
+          "title": "Citationindex",
+          "type": "integer"
+        },
+        "chunkId": {
+          "title": "Chunkid",
+          "type": "string"
+        },
+        "documentId": {
+          "title": "Documentid",
+          "type": "string"
+        },
+        "versionId": {
+          "title": "Versionid",
+          "type": "string"
+        },
+        "documentTitle": {
+          "title": "Documenttitle",
+          "type": "string"
+        },
+        "docKind": {
+          "enum": [
+            "resume",
+            "project",
+            "jd",
+            "knowledge",
+            "qa"
+          ],
+          "title": "Dockind",
+          "type": "string"
+        },
+        "titlePath": {
+          "title": "Titlepath",
+          "type": "string"
+        },
+        "pageNumber": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pagenumber"
+        },
+        "snippet": {
+          "title": "Snippet",
+          "type": "string"
+        },
+        "channel": {
+          "enum": [
+            "fts",
+            "vector",
+            "hybrid"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "number"
+        },
+        "conflictNote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conflictnote"
+        },
+        "revoked": {
+          "default": false,
+          "title": "Revoked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "citationIndex",
+        "chunkId",
+        "documentId",
+        "versionId",
+        "documentTitle",
+        "docKind",
+        "titlePath",
+        "snippet",
+        "channel",
+        "score"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "CommandEnvelope": {
+      "description": "只允许类型与载荷匹配的命令。",
+      "discriminator": {
+        "mapping": {
+          "Answer.Cancel": "#/$defs/CancelCommand",
+          "Answer.Retry": "#/$defs/RetryCommand",
+          "Question.Ask": "#/$defs/AskCommand",
+          "Question.Confirm": "#/$defs/ConfirmCommand",
+          "Question.Dismiss": "#/$defs/DismissCommand",
+          "Question.Edit": "#/$defs/EditCommand",
+          "Session.EmergencyStop": "#/$defs/StopCommand",
+          "Session.End": "#/$defs/StopCommand",
+          "Session.Preflight": "#/$defs/SetupCommand",
+          "Session.SetMode": "#/$defs/ModeCommand",
+          "Session.Start": "#/$defs/SetupCommand",
+          "Track.SetTranscription": "#/$defs/TranscriptionCommand",
+          "Track.Start": "#/$defs/TrackStartCommand",
+          "Track.Stop": "#/$defs/TrackStopCommand",
+          "Transcript.Correct": "#/$defs/CorrectCommand",
+          "Translation.SetEnabled": "#/$defs/TranslationCommand"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ModeCommand"
+        },
+        {
+          "$ref": "#/$defs/ConfirmCommand"
+        },
+        {
+          "$ref": "#/$defs/DismissCommand"
+        },
+        {
+          "$ref": "#/$defs/TranslationCommand"
+        },
+        {
+          "$ref": "#/$defs/SetupCommand"
+        },
+        {
+          "$ref": "#/$defs/StopCommand"
+        },
+        {
+          "$ref": "#/$defs/AskCommand"
+        },
+        {
+          "$ref": "#/$defs/EditCommand"
+        },
+        {
+          "$ref": "#/$defs/RetryCommand"
+        },
+        {
+          "$ref": "#/$defs/CancelCommand"
+        },
+        {
+          "$ref": "#/$defs/TrackStartCommand"
+        },
+        {
+          "$ref": "#/$defs/TrackStopCommand"
+        },
+        {
+          "$ref": "#/$defs/TranscriptionCommand"
+        },
+        {
+          "$ref": "#/$defs/CorrectCommand"
+        }
+      ],
+      "title": "CommandEnvelope"
+    },
+    "CommandReceipt": {
+      "additionalProperties": false,
+      "description": "仅受理成功才保存回执；回放不重新计算结果。",
+      "properties": {
+        "commandId": {
+          "title": "Commandid",
+          "type": "string"
+        },
+        "code": {
+          "const": "OK",
+          "default": "OK",
+          "title": "Code",
+          "type": "string"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sessionid"
+        },
+        "committedSeq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Committedseq"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Preflight"
+            },
+            {
+              "$ref": "#/$defs/Snapshot"
+            },
+            {
+              "$ref": "#/$defs/SessionInfo"
+            },
+            {
+              "$ref": "#/$defs/TaskInfo"
+            },
+            {
+              "$ref": "#/$defs/TrackState"
+            },
+            {
+              "$ref": "#/$defs/TranscriptSegment"
+            },
+            {
+              "$ref": "#/$defs/ModePayload"
+            },
+            {
+              "$ref": "#/$defs/TranslationState"
+            },
+            {
+              "$ref": "#/$defs/QuestionCandidate"
+            }
+          ],
+          "title": "Result"
+        }
+      },
+      "required": [
+        "commandId",
+        "code",
+        "result"
+      ],
+      "title": "CommandReceipt",
+      "type": "object"
+    },
+    "ConfirmCommand": {
+      "additionalProperties": false,
+      "description": "确认候选。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Question.Confirm",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ConfirmPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "ConfirmCommand",
+      "type": "object"
+    },
+    "ConfirmPayload": {
+      "additionalProperties": false,
+      "description": "允许确认前修订候选文本。",
+      "properties": {
+        "candidateId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Candidateid",
+          "type": "string"
+        },
+        "editedText": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Editedtext"
+        },
+        "oneShotInstruction": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oneshotinstruction"
+        }
+      },
+      "required": [
+        "candidateId"
+      ],
+      "title": "ConfirmPayload",
+      "type": "object"
+    },
+    "ContentFormat": {
+      "description": "原文格式提示，不代表内容可信。",
+      "enum": [
+        "markdown",
+        "html",
+        "mixed",
+        "text",
+        "auto"
+      ],
+      "title": "ContentFormat",
+      "type": "string"
+    },
+    "CorrectCommand": {
+      "additionalProperties": false,
+      "description": "修订本场定稿。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Transcript.Correct",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/CorrectPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "CorrectCommand",
+      "type": "object"
+    },
+    "CorrectPayload": {
+      "additionalProperties": false,
+      "description": "以定稿修订号作乐观并发控制。",
+      "properties": {
+        "segmentId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Segmentid",
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "title": "Expectedrevision",
+          "type": "integer"
+        },
+        "text": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "segmentId",
+        "expectedRevision",
+        "text"
+      ],
+      "title": "CorrectPayload",
+      "type": "object"
+    },
+    "DeltaEvent": {
+      "additionalProperties": false,
+      "description": "流式正文必须同时绑定任务坐标和提交游标。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Answer.Delta",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/DeltaPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "DeltaEvent",
+      "type": "object"
+    },
+    "DeltaPayload": {
+      "additionalProperties": false,
+      "description": "增量只携带该片原文和写入后的片号。",
+      "properties": {
+        "questionId": {
+          "title": "Questionid",
+          "type": "string"
+        },
+        "questionVersionId": {
+          "title": "Questionversionid",
+          "type": "string"
+        },
+        "questionRevision": {
+          "title": "Questionrevision",
+          "type": "integer"
+        },
+        "answerVersionId": {
+          "title": "Answerversionid",
+          "type": "string"
+        },
+        "taskId": {
+          "title": "Taskid",
+          "type": "string"
+        },
+        "attempt": {
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "deltaSeq": {
+          "title": "Deltaseq",
+          "type": "integer"
+        },
+        "contentFormat": {
+          "$ref": "#/$defs/ContentFormat"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "running",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/TerminalStatus"
+            }
+          ],
+          "title": "Status"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errormessage"
+        },
+        "promptSnapshot": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promptsnapshot"
+        },
+        "delta": {
+          "title": "Delta",
+          "type": "string"
+        }
+      },
+      "required": [
+        "questionId",
+        "questionVersionId",
+        "questionRevision",
+        "answerVersionId",
+        "taskId",
+        "attempt",
+        "deltaSeq",
+        "contentFormat",
+        "status",
+        "citations",
+        "delta"
+      ],
+      "title": "DeltaPayload",
+      "type": "object"
+    },
+    "DismissCommand": {
+      "additionalProperties": false,
+      "description": "忽略候选。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Question.Dismiss",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/DismissPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "DismissCommand",
+      "type": "object"
+    },
+    "DismissPayload": {
+      "additionalProperties": false,
+      "description": "仅允许操作本场待处理候选。",
+      "properties": {
+        "candidateId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Candidateid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidateId"
+      ],
+      "title": "DismissPayload",
+      "type": "object"
+    },
+    "DocumentChunk": {
+      "additionalProperties": false,
+      "description": "字符区间为解析文本中的左闭右开区间，页号从一开始。",
+      "properties": {
+        "chunkId": {
+          "title": "Chunkid",
+          "type": "string"
+        },
+        "versionId": {
+          "title": "Versionid",
+          "type": "string"
+        },
+        "ordinal": {
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "titlePath": {
+          "title": "Titlepath",
+          "type": "string"
+        },
+        "pageNumber": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pagenumber"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "charStart": {
+          "title": "Charstart",
+          "type": "integer"
+        },
+        "charEnd": {
+          "title": "Charend",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chunkId",
+        "versionId",
+        "ordinal",
+        "titlePath",
+        "text",
+        "charStart",
+        "charEnd"
+      ],
+      "title": "DocumentChunk",
+      "type": "object"
+    },
+    "DocumentSummary": {
+      "additionalProperties": false,
+      "description": "仅公开文件名与解析统计，受管原件路径不进入契约。",
+      "properties": {
+        "documentId": {
+          "title": "Documentid",
+          "type": "string"
+        },
+        "versionId": {
+          "title": "Versionid",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "fileName": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "docKind": {
+          "enum": [
+            "resume",
+            "project",
+            "jd",
+            "knowledge",
+            "qa"
+          ],
+          "title": "Dockind",
+          "type": "string"
+        },
+        "charCount": {
+          "title": "Charcount",
+          "type": "integer"
+        },
+        "chunkCount": {
+          "title": "Chunkcount",
+          "type": "integer"
+        },
+        "parseStatus": {
+          "enum": [
+            "fts_ready",
+            "needs_review",
+            "indexing",
+            "hybrid_ready",
+            "revoked",
+            "failed"
+          ],
+          "title": "Parsestatus",
+          "type": "string"
+        },
+        "parseWarning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parsewarning"
+        },
+        "cloudConsent": {
+          "title": "Cloudconsent",
+          "type": "boolean"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "documentId",
+        "versionId",
+        "title",
+        "fileName",
+        "docKind",
+        "charCount",
+        "chunkCount",
+        "parseStatus",
+        "cloudConsent",
+        "createdAt",
+        "updatedAt"
+      ],
+      "title": "DocumentSummary",
+      "type": "object"
+    },
+    "EditCommand": {
+      "additionalProperties": false,
+      "description": "修订当前题目。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Question.Edit",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EditPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "EditCommand",
+      "type": "object"
+    },
+    "EditPayload": {
+      "additionalProperties": false,
+      "description": "指定同场问题，创建新修订。",
+      "properties": {
+        "parentQuestionId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parentquestionid"
+        },
+        "oneShotInstruction": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oneshotinstruction"
+        },
+        "segmentIds": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^\\S{1,128}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segmentids"
+        },
+        "text": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        },
+        "contentFormat": {
+          "$ref": "#/$defs/ContentFormat",
+          "default": "auto"
+        },
+        "mock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MockStream"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "questionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Questionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "questionId"
+      ],
+      "title": "EditPayload",
+      "type": "object"
+    },
+    "EmbeddingProviderStatus": {
+      "additionalProperties": false,
+      "description": "已配置不代表已有同一向量空间的可用索引。",
+      "properties": {
+        "mode": {
+          "enum": [
+            "local",
+            "cloud"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "activeRetrievalMode": {
+          "enum": [
+            "fts_only",
+            "local_hybrid",
+            "cloud_hybrid"
+          ],
+          "title": "Activeretrievalmode",
+          "type": "string"
+        },
+        "localModelDir": {
+          "title": "Localmodeldir",
+          "type": "string"
+        },
+        "localModelReady": {
+          "title": "Localmodelready",
+          "type": "boolean"
+        },
+        "localStatusMessage": {
+          "title": "Localstatusmessage",
+          "type": "string"
+        },
+        "cloudConfigured": {
+          "title": "Cloudconfigured",
+          "type": "boolean"
+        },
+        "cloudEndpoint": {
+          "title": "Cloudendpoint",
+          "type": "string"
+        },
+        "cloudModel": {
+          "title": "Cloudmodel",
+          "type": "string"
+        },
+        "maskedKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maskedkey"
+        },
+        "indexGenerationId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Indexgenerationid"
+        },
+        "indexedChunkCount": {
+          "title": "Indexedchunkcount",
+          "type": "integer"
+        },
+        "pendingChunkCount": {
+          "title": "Pendingchunkcount",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mode",
+        "activeRetrievalMode",
+        "localModelDir",
+        "localModelReady",
+        "localStatusMessage",
+        "cloudConfigured",
+        "cloudEndpoint",
+        "cloudModel",
+        "indexedChunkCount",
+        "pendingChunkCount"
+      ],
+      "title": "EmbeddingProviderStatus",
+      "type": "object"
+    },
+    "EmptyPayload": {
+      "additionalProperties": false,
+      "description": "不接收附加参数的命令。",
+      "properties": {},
+      "title": "EmptyPayload",
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "固定错误类别，不把底层异常作为协议的一部分。",
+      "enum": [
+        "OK",
+        "INVALID_ARGUMENT",
+        "UNAUTHORIZED",
+        "CONFLICT",
+        "NOT_FOUND",
+        "SESSION_NOT_ACTIVE",
+        "TASK_CANCELLED",
+        "INTERNAL_ERROR"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+    },
+    "ErrorResponse": {
+      "additionalProperties": false,
+      "description": "失败只携带可公开的错误描述。",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        },
+        "commandId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commandid"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "title": "ErrorResponse",
+      "type": "object"
+    },
+    "EventEnvelope": {
+      "description": "依据事件类型验证载荷和序号，不允许混用。",
+      "discriminator": {
+        "mapping": {
+          "Answer.Delta": "#/$defs/DeltaEvent",
+          "Answer.Finished": "#/$defs/TaskEvent",
+          "Answer.Retried": "#/$defs/TaskEvent",
+          "Candidate.Updated": "#/$defs/CandidateEvent",
+          "Question.Asked": "#/$defs/TaskEvent",
+          "Question.Edited": "#/$defs/TaskEvent",
+          "Session.EmergencyStopped": "#/$defs/SessionEvent",
+          "Session.Ended": "#/$defs/SessionEvent",
+          "Session.Interrupted": "#/$defs/SessionEvent",
+          "Session.ModeChanged": "#/$defs/ModeEvent",
+          "Session.Started": "#/$defs/SessionEvent",
+          "Snapshot.Required": "#/$defs/SnapshotNotice",
+          "Track.Level": "#/$defs/LevelEvent",
+          "Track.StateChanged": "#/$defs/TrackEvent",
+          "Transcript.Corrected": "#/$defs/SegmentEvent",
+          "Transcript.Finalized": "#/$defs/SegmentEvent",
+          "Transcript.Partial": "#/$defs/PartialEvent",
+          "Transcript.Translated": "#/$defs/TranslatedEvent",
+          "Translation.StateChanged": "#/$defs/TranslationEvent"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ModeEvent"
+        },
+        {
+          "$ref": "#/$defs/CandidateEvent"
+        },
+        {
+          "$ref": "#/$defs/TranslationEvent"
+        },
+        {
+          "$ref": "#/$defs/TranslatedEvent"
+        },
+        {
+          "$ref": "#/$defs/SessionEvent"
+        },
+        {
+          "$ref": "#/$defs/TaskEvent"
+        },
+        {
+          "$ref": "#/$defs/DeltaEvent"
+        },
+        {
+          "$ref": "#/$defs/SnapshotNotice"
+        },
+        {
+          "$ref": "#/$defs/TrackEvent"
+        },
+        {
+          "$ref": "#/$defs/SegmentEvent"
+        },
+        {
+          "$ref": "#/$defs/PartialEvent"
+        },
+        {
+          "$ref": "#/$defs/LevelEvent"
+        }
+      ],
+      "title": "EventEnvelope"
+    },
+    "HotwordRule": {
+      "additionalProperties": false,
+      "description": "保留原错词，禁止空串替换。",
+      "properties": {
+        "wrongTerm": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Wrongterm",
+          "type": "string"
+        },
+        "rightTerm": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Rightterm",
+          "type": "string"
+        },
+        "localOnly": {
+          "default": true,
+          "title": "Localonly",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "wrongTerm",
+        "rightTerm",
+        "localOnly"
+      ],
+      "title": "HotwordRule",
+      "type": "object"
+    },
+    "InterviewPackage": {
+      "additionalProperties": false,
+      "description": "每个版本均为独立完整的冻结副本。",
+      "properties": {
+        "name": {
+          "default": "通用面试",
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        },
+        "company": {
+          "default": "",
+          "title": "Company",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "title": "Role",
+          "type": "string"
+        },
+        "level": {
+          "default": "",
+          "title": "Level",
+          "type": "string"
+        },
+        "rawJd": {
+          "default": "",
+          "title": "Rawjd",
+          "type": "string"
+        },
+        "defaultTriggerMode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "semi",
+            "manual"
+          ],
+          "title": "Defaulttriggermode",
+          "type": "string"
+        },
+        "codeLanguage": {
+          "default": "",
+          "title": "Codelanguage",
+          "type": "string"
+        },
+        "documentVersionIds": {
+          "items": {
+            "pattern": "^\\S{1,128}$",
+            "type": "string"
+          },
+          "title": "Documentversionids",
+          "type": "array"
+        },
+        "projectCards": {
+          "items": {
+            "$ref": "#/$defs/ProjectCard"
+          },
+          "title": "Projectcards",
+          "type": "array"
+        },
+        "selfIntro": {
+          "$ref": "#/$defs/SelfIntroDrafts"
+        },
+        "matrix": {
+          "items": {
+            "$ref": "#/$defs/MatrixRow"
+          },
+          "title": "Matrix",
+          "type": "array"
+        },
+        "predictedQuestions": {
+          "items": {
+            "$ref": "#/$defs/PredictedQa"
+          },
+          "title": "Predictedquestions",
+          "type": "array"
+        },
+        "hotwords": {
+          "items": {
+            "$ref": "#/$defs/HotwordRule"
+          },
+          "title": "Hotwords",
+          "type": "array"
+        },
+        "packagePrompt": {
+          "default": "",
+          "title": "Packageprompt",
+          "type": "string"
+        },
+        "packageId": {
+          "title": "Packageid",
+          "type": "string"
+        },
+        "versionId": {
+          "title": "Versionid",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        },
+        "updatedAt": {
+          "title": "Updatedat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "company",
+        "role",
+        "level",
+        "rawJd",
+        "defaultTriggerMode",
+        "codeLanguage",
+        "documentVersionIds",
+        "projectCards",
+        "selfIntro",
+        "matrix",
+        "predictedQuestions",
+        "hotwords",
+        "packagePrompt",
+        "packageId",
+        "versionId",
+        "revision",
+        "updatedAt"
+      ],
+      "title": "InterviewPackage",
+      "type": "object"
+    },
+    "LevelEvent": {
+      "additionalProperties": false,
+      "description": "电平不写入持久事件流。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "type": {
+          "const": "Track.Level",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TrackLevel"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "type",
+        "payload"
+      ],
+      "title": "LevelEvent",
+      "type": "object"
+    },
+    "LlmProviderStatus": {
+      "additionalProperties": false,
+      "description": "生成凭据与向量凭据彼此独立。",
+      "properties": {
+        "configured": {
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "preset": {
+          "enum": [
+            "deepseek",
+            "qwen",
+            "custom"
+          ],
+          "title": "Preset",
+          "type": "string"
+        },
+        "baseUrl": {
+          "title": "Baseurl",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "maskedKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maskedkey"
+        },
+        "translationModel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Translationmodel"
+        }
+      },
+      "required": [
+        "configured",
+        "preset",
+        "baseUrl",
+        "model"
+      ],
+      "title": "LlmProviderStatus",
+      "type": "object"
+    },
+    "MatrixRow": {
+      "additionalProperties": false,
+      "description": "要求来源与履历证据强度分别判断。",
+      "properties": {
+        "requirement": {
+          "title": "Requirement",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "explicit",
+            "bonus",
+            "inferred"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "evidenceSummary": {
+          "title": "Evidencesummary",
+          "type": "string"
+        },
+        "judgment": {
+          "enum": [
+            "direct",
+            "partial",
+            "knowledge_only",
+            "gap"
+          ],
+          "title": "Judgment",
+          "type": "string"
+        },
+        "followUps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Followups",
+          "type": "array"
+        },
+        "actionAdvice": {
+          "title": "Actionadvice",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "category",
+        "evidenceSummary",
+        "judgment",
+        "followUps",
+        "actionAdvice"
+      ],
+      "title": "MatrixRow",
+      "type": "object"
+    },
+    "MockStream": {
+      "additionalProperties": false,
+      "description": "省略分片时按格式生成示例，延迟作用于每一段。",
+      "properties": {
+        "chunks": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 128,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunks"
+        },
+        "delayMs": {
+          "default": 100,
+          "maximum": 60000,
+          "minimum": 0,
+          "title": "Delayms",
+          "type": "integer"
+        }
+      },
+      "title": "MockStream",
+      "type": "object"
+    },
+    "ModeCommand": {
+      "additionalProperties": false,
+      "description": "切换问答模式。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Session.SetMode",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ModePayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "ModeCommand",
+      "type": "object"
+    },
+    "ModeEvent": {
+      "additionalProperties": false,
+      "description": "已提交的模式切换。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Session.ModeChanged",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ModePayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "ModeEvent",
+      "type": "object"
+    },
+    "ModePayload": {
+      "additionalProperties": false,
+      "description": "指定新的问答触发方式。",
+      "properties": {
+        "triggerMode": {
+          "enum": [
+            "auto",
+            "semi",
+            "manual"
+          ],
+          "title": "Triggermode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "triggerMode"
+      ],
+      "title": "ModePayload",
+      "type": "object"
+    },
+    "ModelDownloadStatus": {
+      "additionalProperties": false,
+      "description": "进度只公开文件名和固定消息，不透出路径、签名 URL 或网络异常。",
+      "properties": {
+        "state": {
+          "default": "idle",
+          "enum": [
+            "idle",
+            "downloading",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "downloadedBytes": {
+          "default": 0,
+          "title": "Downloadedbytes",
+          "type": "integer"
+        },
+        "totalBytes": {
+          "default": 0,
+          "title": "Totalbytes",
+          "type": "integer"
+        },
+        "currentFile": {
+          "default": "",
+          "title": "Currentfile",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "title": "ModelDownloadStatus",
+      "type": "object",
+      "required": [
+        "state",
+        "downloadedBytes",
+        "totalBytes",
+        "currentFile",
+        "message"
+      ]
+    },
+    "PartialEvent": {
+      "additionalProperties": false,
+      "description": "临时句不参与断线回放。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "type": {
+          "const": "Transcript.Partial",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TranscriptSegment"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "type",
+        "payload"
+      ],
+      "title": "PartialEvent",
+      "type": "object"
+    },
+    "PredictedQa": {
+      "additionalProperties": false,
+      "description": "预测题是练习草稿，不是个人事实。",
+      "properties": {
+        "qaId": {
+          "title": "Qaid",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "project",
+            "principle",
+            "scenario",
+            "behavioral",
+            "reverse"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "intent": {
+          "title": "Intent",
+          "type": "string"
+        },
+        "referenceAnswer": {
+          "title": "Referenceanswer",
+          "type": "string"
+        },
+        "mastered": {
+          "title": "Mastered",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "qaId",
+        "category",
+        "question",
+        "intent",
+        "referenceAnswer",
+        "mastered"
+      ],
+      "title": "PredictedQa",
+      "type": "object"
+    },
+    "Preflight": {
+      "additionalProperties": false,
+      "description": "预检不创建会话。",
+      "properties": {
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "blockers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blockers",
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capabilities",
+        "blockers",
+        "warnings"
+      ],
+      "title": "Preflight",
+      "type": "object"
+    },
+    "ProjectCard": {
+      "additionalProperties": false,
+      "description": "团队贡献不能直接记作个人职责。",
+      "properties": {
+        "cardId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Cardid",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        },
+        "period": {
+          "default": "",
+          "title": "Period",
+          "type": "string"
+        },
+        "background": {
+          "default": "",
+          "title": "Background",
+          "type": "string"
+        },
+        "teamWork": {
+          "default": "",
+          "title": "Teamwork",
+          "type": "string"
+        },
+        "myRole": {
+          "default": "",
+          "title": "Myrole",
+          "type": "string"
+        },
+        "challenges": {
+          "default": "",
+          "title": "Challenges",
+          "type": "string"
+        },
+        "actions": {
+          "default": "",
+          "title": "Actions",
+          "type": "string"
+        },
+        "verifiedMetrics": {
+          "default": "",
+          "title": "Verifiedmetrics",
+          "type": "string"
+        },
+        "failedCases": {
+          "default": "",
+          "title": "Failedcases",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cardId",
+        "name",
+        "period",
+        "background",
+        "teamWork",
+        "myRole",
+        "challenges",
+        "actions",
+        "verifiedMetrics",
+        "failedCases"
+      ],
+      "title": "ProjectCard",
+      "type": "object"
+    },
+    "PromptLayers": {
+      "additionalProperties": false,
+      "description": "全局和场景偏好，不能覆盖资料授权。",
+      "properties": {
+        "globalPref": {
+          "title": "Globalpref",
+          "type": "string"
+        },
+        "scenarioTemplate": {
+          "title": "Scenariotemplate",
+          "type": "string"
+        },
+        "outputLanguage": {
+          "enum": [
+            "zh-CN",
+            "en-US"
+          ],
+          "title": "Outputlanguage",
+          "type": "string"
+        },
+        "shortSummaryFirst": {
+          "title": "Shortsummaryfirst",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "globalPref",
+        "scenarioTemplate",
+        "outputLanguage",
+        "shortSummaryFirst"
+      ],
+      "title": "PromptLayers",
+      "type": "object"
+    },
+    "Question": {
+      "additionalProperties": false,
+      "description": "问题计数只以问题标识为准。",
+      "properties": {
+        "questionId": {
+          "title": "Questionid",
+          "type": "string"
+        },
+        "versions": {
+          "items": {
+            "$ref": "#/$defs/QuestionVersion"
+          },
+          "title": "Versions",
+          "type": "array"
+        },
+        "parentQuestionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parentquestionid"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "intro",
+                "project",
+                "principle",
+                "system_design",
+                "behavioral",
+                "coding",
+                "followup",
+                "general"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "triggerSource": {
+          "anyOf": [
+            {
+              "enum": [
+                "manual",
+                "auto",
+                "candidate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Triggersource"
+        }
+      },
+      "required": [
+        "questionId",
+        "versions"
+      ],
+      "title": "Question",
+      "type": "object"
+    },
+    "QuestionCandidate": {
+      "additionalProperties": false,
+      "description": "候选和正式题目分离，只有确认才占用问题编号。",
+      "properties": {
+        "candidateId": {
+          "title": "Candidateid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "intro",
+            "project",
+            "principle",
+            "system_design",
+            "behavioral",
+            "coding",
+            "followup",
+            "general"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "segmentIds": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Segmentids",
+          "type": "array"
+        },
+        "parentQuestionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parentquestionid"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "confirmed",
+            "dismissed",
+            "superseded"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "evidencePreview": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Evidencepreview",
+          "type": "array"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "candidateId",
+        "sessionId",
+        "text",
+        "kind",
+        "segmentIds",
+        "status",
+        "evidencePreview",
+        "createdAt"
+      ],
+      "title": "QuestionCandidate",
+      "type": "object"
+    },
+    "QuestionVersion": {
+      "additionalProperties": false,
+      "description": "同一修订下按尝试号排序。",
+      "properties": {
+        "questionVersionId": {
+          "title": "Questionversionid",
+          "type": "string"
+        },
+        "questionRevision": {
+          "title": "Questionrevision",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/Answer"
+          },
+          "title": "Answers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "questionVersionId",
+        "questionRevision",
+        "text",
+        "answers"
+      ],
+      "title": "QuestionVersion",
+      "type": "object"
+    },
+    "RetryCommand": {
+      "additionalProperties": false,
+      "description": "在原修订下追加回答尝试。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Answer.Retry",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/RetryPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "RetryCommand",
+      "type": "object"
+    },
+    "RetryPayload": {
+      "additionalProperties": false,
+      "description": "重答默认沿用当前修订最近一次的格式。",
+      "properties": {
+        "parentQuestionId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parentquestionid"
+        },
+        "oneShotInstruction": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oneshotinstruction"
+        },
+        "segmentIds": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^\\S{1,128}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segmentids"
+        },
+        "questionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Questionid",
+          "type": "string"
+        },
+        "contentFormat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MockStream"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "questionId"
+      ],
+      "title": "RetryPayload",
+      "type": "object"
+    },
+    "RuntimeInfo": {
+      "additionalProperties": false,
+      "description": "握手后的运行时自检，不含端口凭据。",
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0",
+          "default": "1.0",
+          "title": "Protocolversion",
+          "type": "string"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "status": {
+          "const": "ready",
+          "default": "ready",
+          "title": "Status",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "serviceEpoch",
+        "schemaVersion",
+        "status",
+        "capabilities"
+      ],
+      "title": "RuntimeInfo",
+      "type": "object"
+    },
+    "SegmentEvent": {
+      "additionalProperties": false,
+      "description": "仅定稿和修订推进游标。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "Transcript.Finalized",
+            "Transcript.Corrected"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TranscriptSegment"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "SegmentEvent",
+      "type": "object"
+    },
+    "SegmentTranslation": {
+      "additionalProperties": false,
+      "description": "译文附属于原句，不创建新定稿。",
+      "properties": {
+        "segmentId": {
+          "title": "Segmentid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "targetLanguage": {
+          "title": "Targetlanguage",
+          "type": "string"
+        },
+        "translatedText": {
+          "title": "Translatedtext",
+          "type": "string"
+        }
+      },
+      "required": [
+        "segmentId",
+        "sessionId",
+        "targetLanguage",
+        "translatedText"
+      ],
+      "title": "SegmentTranslation",
+      "type": "object"
+    },
+    "SelfIntroDrafts": {
+      "additionalProperties": false,
+      "description": "三种时长分别保存，不从其他稿件推断事实。",
+      "properties": {
+        "sec30": {
+          "default": "",
+          "title": "Sec30",
+          "type": "string"
+        },
+        "sec60": {
+          "default": "",
+          "title": "Sec60",
+          "type": "string"
+        },
+        "sec90": {
+          "default": "",
+          "title": "Sec90",
+          "type": "string"
+        }
+      },
+      "title": "SelfIntroDrafts",
+      "type": "object",
+      "required": [
+        "sec30",
+        "sec60",
+        "sec90"
+      ]
+    },
+    "SessionConfig": {
+      "additionalProperties": false,
+      "description": "未指定模式时继承岗位包默认值。",
+      "properties": {
+        "scenario": {
+          "default": "general",
+          "pattern": "^\\S{1,128}$",
+          "title": "Scenario",
+          "type": "string"
+        },
+        "packageId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packageid"
+        },
+        "triggerMode": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "semi",
+                "manual"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Triggermode"
+        },
+        "ephemeral": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ephemeral"
+        },
+        "useAllDocuments": {
+          "default": false,
+          "title": "Usealldocuments",
+          "type": "boolean"
+        }
+      },
+      "title": "SessionConfig",
+      "type": "object"
+    },
+    "SessionEvent": {
+      "additionalProperties": false,
+      "description": "会话生命周期事件不重复携带整场内容。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "Session.Started",
+            "Session.Ended",
+            "Session.EmergencyStopped",
+            "Session.Interrupted"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EmptyPayload"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "SessionEvent",
+      "type": "object"
+    },
+    "SessionInfo": {
+      "additionalProperties": false,
+      "description": "历史列表和快照的公共会话头。",
+      "properties": {
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "scenario": {
+          "title": "Scenario",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "ended",
+            "stopped",
+            "interrupted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "startedAt": {
+          "title": "Startedat",
+          "type": "string"
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endedat"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "questionCount": {
+          "title": "Questioncount",
+          "type": "integer"
+        },
+        "packageId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packageid"
+        },
+        "packageVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packageversionid"
+        },
+        "packageName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packagename"
+        },
+        "useAllDocuments": {
+          "default": false,
+          "title": "Usealldocuments",
+          "type": "boolean"
+        },
+        "triggerMode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "semi",
+            "manual"
+          ],
+          "title": "Triggermode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "scenario",
+        "status",
+        "startedAt",
+        "committedSeq",
+        "questionCount",
+        "useAllDocuments",
+        "triggerMode"
+      ],
+      "title": "SessionInfo",
+      "type": "object"
+    },
+    "SetupCommand": {
+      "additionalProperties": false,
+      "description": "预检及启动不接受已有会话标识。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "Session.Preflight",
+            "Session.Start"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SessionConfig"
+        }
+      },
+      "required": [
+        "commandId",
+        "type",
+        "payload"
+      ],
+      "title": "SetupCommand",
+      "type": "object"
+    },
+    "Snapshot": {
+      "additionalProperties": false,
+      "description": "游标和问题树来自同一读取事务。",
+      "properties": {
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "scenario": {
+          "title": "Scenario",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "ended",
+            "stopped",
+            "interrupted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "startedAt": {
+          "title": "Startedat",
+          "type": "string"
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endedat"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "questionCount": {
+          "title": "Questioncount",
+          "type": "integer"
+        },
+        "packageId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packageid"
+        },
+        "packageVersionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packageversionid"
+        },
+        "packageName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packagename"
+        },
+        "useAllDocuments": {
+          "default": false,
+          "title": "Usealldocuments",
+          "type": "boolean"
+        },
+        "triggerMode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "semi",
+            "manual"
+          ],
+          "title": "Triggermode",
+          "type": "string"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/Question"
+          },
+          "title": "Questions",
+          "type": "array"
+        },
+        "tracks": {
+          "items": {
+            "$ref": "#/$defs/TrackState"
+          },
+          "title": "Tracks",
+          "type": "array"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/TranscriptSegment"
+          },
+          "title": "Segments",
+          "type": "array"
+        },
+        "translation": {
+          "$ref": "#/$defs/TranslationState"
+        },
+        "translations": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Translations",
+          "type": "object"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/QuestionCandidate"
+          },
+          "title": "Candidates",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessionId",
+        "scenario",
+        "status",
+        "startedAt",
+        "committedSeq",
+        "questionCount",
+        "useAllDocuments",
+        "triggerMode",
+        "serviceEpoch",
+        "questions",
+        "tracks",
+        "segments",
+        "translation",
+        "translations",
+        "candidates"
+      ],
+      "title": "Snapshot",
+      "type": "object"
+    },
+    "SnapshotNotice": {
+      "additionalProperties": false,
+      "description": "重取提示不能携带可推进的提交序号。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "type": {
+          "const": "Snapshot.Required",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SnapshotRequired"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "type",
+        "payload"
+      ],
+      "title": "SnapshotNotice",
+      "type": "object"
+    },
+    "SnapshotRequired": {
+      "additionalProperties": false,
+      "description": "当前连接不能继续拼接的原因。",
+      "properties": {
+        "reason": {
+          "enum": [
+            "gap",
+            "epochChanged"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "SnapshotRequired",
+      "type": "object"
+    },
+    "StopCommand": {
+      "additionalProperties": false,
+      "description": "正常结束或紧急停止。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "enum": [
+            "Session.End",
+            "Session.EmergencyStop"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EmptyPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "StopCommand",
+      "type": "object"
+    },
+    "TaskEvent": {
+      "additionalProperties": false,
+      "description": "问题与任务事件必须包含完整版本坐标。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "Question.Asked",
+            "Question.Edited",
+            "Answer.Retried",
+            "Answer.Finished"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TaskInfo"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "TaskEvent",
+      "type": "object"
+    },
+    "TaskInfo": {
+      "additionalProperties": false,
+      "description": "回答流、终态和快照共享同一套版本坐标。",
+      "properties": {
+        "questionId": {
+          "title": "Questionid",
+          "type": "string"
+        },
+        "questionVersionId": {
+          "title": "Questionversionid",
+          "type": "string"
+        },
+        "questionRevision": {
+          "title": "Questionrevision",
+          "type": "integer"
+        },
+        "answerVersionId": {
+          "title": "Answerversionid",
+          "type": "string"
+        },
+        "taskId": {
+          "title": "Taskid",
+          "type": "string"
+        },
+        "attempt": {
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "deltaSeq": {
+          "title": "Deltaseq",
+          "type": "integer"
+        },
+        "contentFormat": {
+          "$ref": "#/$defs/ContentFormat"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "running",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/TerminalStatus"
+            }
+          ],
+          "title": "Status"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errormessage"
+        },
+        "promptSnapshot": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promptsnapshot"
+        }
+      },
+      "required": [
+        "questionId",
+        "questionVersionId",
+        "questionRevision",
+        "answerVersionId",
+        "taskId",
+        "attempt",
+        "deltaSeq",
+        "contentFormat",
+        "status",
+        "citations"
+      ],
+      "title": "TaskInfo",
+      "type": "object"
+    },
+    "TerminalStatus": {
+      "description": "终态之间没有合法转换。",
+      "enum": [
+        "completed",
+        "cancelled",
+        "timeout",
+        "superseded",
+        "truncated",
+        "failed",
+        "interrupted"
+      ],
+      "title": "TerminalStatus",
+      "type": "string"
+    },
+    "TrackEvent": {
+      "additionalProperties": false,
+      "description": "音轨状态随区间事务持久化。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Track.StateChanged",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TrackState"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "TrackEvent",
+      "type": "object"
+    },
+    "TrackLevel": {
+      "additionalProperties": false,
+      "description": "同一代次的电平可以直接覆盖。",
+      "properties": {
+        "source": {
+          "enum": [
+            "system",
+            "mic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "trackEpoch": {
+          "minimum": 0,
+          "title": "Trackepoch",
+          "type": "integer"
+        },
+        "level": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Level",
+          "type": "number"
+        }
+      },
+      "required": [
+        "source",
+        "trackEpoch",
+        "level"
+      ],
+      "title": "TrackLevel",
+      "type": "object"
+    },
+    "TrackStartCommand": {
+      "additionalProperties": false,
+      "description": "仅开启指定轨。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Track.Start",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TrackStartPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "TrackStartCommand",
+      "type": "object"
+    },
+    "TrackStartPayload": {
+      "additionalProperties": false,
+      "description": "模拟模式仅替换采集源，不绕过识别协议。",
+      "properties": {
+        "source": {
+          "enum": [
+            "system",
+            "mic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "deviceId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviceid"
+        },
+        "mockMode": {
+          "default": false,
+          "title": "Mockmode",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "TrackStartPayload",
+      "type": "object"
+    },
+    "TrackState": {
+      "additionalProperties": false,
+      "description": "当前音轨的生命周期和缺口提示。",
+      "properties": {
+        "source": {
+          "enum": [
+            "system",
+            "mic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "trackEpoch": {
+          "minimum": 0,
+          "title": "Trackepoch",
+          "type": "integer"
+        },
+        "level": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Level",
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "idle",
+            "starting",
+            "running",
+            "reconnecting",
+            "stopped",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "deviceId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviceid"
+        },
+        "deviceName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Devicename"
+        },
+        "gapReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gapreason"
+        },
+        "errorMessage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Errormessage"
+        }
+      },
+      "required": [
+        "source",
+        "trackEpoch",
+        "level",
+        "status"
+      ],
+      "title": "TrackState",
+      "type": "object"
+    },
+    "TrackStopCommand": {
+      "additionalProperties": false,
+      "description": "停止指定轨。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Track.Stop",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TrackStopPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "TrackStopCommand",
+      "type": "object"
+    },
+    "TrackStopPayload": {
+      "additionalProperties": false,
+      "description": "区分用户主动停止和设备丢失。",
+      "properties": {
+        "source": {
+          "enum": [
+            "system",
+            "mic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "reason": {
+          "default": "user",
+          "enum": [
+            "user",
+            "device_lost"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "TrackStopPayload",
+      "type": "object"
+    },
+    "TranscriptSegment": {
+      "additionalProperties": false,
+      "description": "时间戳相对于本场起点，临时句修订号为零。",
+      "properties": {
+        "segmentId": {
+          "title": "Segmentid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "system",
+            "mic"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "trackEpoch": {
+          "title": "Trackepoch",
+          "type": "integer"
+        },
+        "itemId": {
+          "title": "Itemid",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "startMs": {
+          "minimum": 0,
+          "title": "Startms",
+          "type": "integer"
+        },
+        "endMs": {
+          "minimum": 0,
+          "title": "Endms",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "isFinal": {
+          "title": "Isfinal",
+          "type": "boolean"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "segmentId",
+        "sessionId",
+        "source",
+        "trackEpoch",
+        "itemId",
+        "revision",
+        "startMs",
+        "endMs",
+        "text",
+        "isFinal",
+        "occurredAt"
+      ],
+      "title": "TranscriptSegment",
+      "type": "object"
+    },
+    "TranscriptionCommand": {
+      "additionalProperties": false,
+      "description": "切换本人转写。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Track.SetTranscription",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TranscriptionPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "TranscriptionCommand",
+      "type": "object"
+    },
+    "TranscriptionPayload": {
+      "additionalProperties": false,
+      "description": "本人转写开关不能作用于系统声。",
+      "properties": {
+        "source": {
+          "const": "mic",
+          "title": "Source",
+          "type": "string"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "deviceId": {
+          "anyOf": [
+            {
+              "pattern": "^\\S{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deviceid"
+        }
+      },
+      "required": [
+        "source",
+        "enabled"
+      ],
+      "title": "TranscriptionPayload",
+      "type": "object"
+    },
+    "TranslatedEvent": {
+      "additionalProperties": false,
+      "description": "译文绑定原句标识。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Transcript.Translated",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SegmentTranslation"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "TranslatedEvent",
+      "type": "object"
+    },
+    "TranslationCommand": {
+      "additionalProperties": false,
+      "description": "更新翻译开关。",
+      "properties": {
+        "commandId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Commandid",
+          "type": "string"
+        },
+        "sessionId": {
+          "pattern": "^\\S{1,128}$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedversion"
+        },
+        "type": {
+          "const": "Translation.SetEnabled",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TranslationPayload"
+        }
+      },
+      "required": [
+        "commandId",
+        "sessionId",
+        "type",
+        "payload"
+      ],
+      "title": "TranslationCommand",
+      "type": "object"
+    },
+    "TranslationEvent": {
+      "additionalProperties": false,
+      "description": "已提交的翻译开关和目标语言。",
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "title": "Schemaversion",
+          "type": "integer"
+        },
+        "serviceEpoch": {
+          "title": "Serviceepoch",
+          "type": "string"
+        },
+        "eventId": {
+          "title": "Eventid",
+          "type": "string"
+        },
+        "sessionId": {
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "occurredAt": {
+          "title": "Occurredat",
+          "type": "string"
+        },
+        "committedSeq": {
+          "title": "Committedseq",
+          "type": "integer"
+        },
+        "type": {
+          "const": "Translation.StateChanged",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/TranslationState"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "serviceEpoch",
+        "eventId",
+        "sessionId",
+        "occurredAt",
+        "committedSeq",
+        "type",
+        "payload"
+      ],
+      "title": "TranslationEvent",
+      "type": "object"
+    },
+    "TranslationPayload": {
+      "additionalProperties": false,
+      "description": "未指定语言时保留原目标语言。",
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "targetLanguage": {
+          "anyOf": [
+            {
+              "enum": [
+                "zh-CN",
+                "en-US"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Targetlanguage"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "title": "TranslationPayload",
+      "type": "object"
+    },
+    "TranslationState": {
+      "additionalProperties": false,
+      "description": "翻译仅作用于系统声，默认关闭。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "targetLanguage": {
+          "default": "zh-CN",
+          "enum": [
+            "zh-CN",
+            "en-US"
+          ],
+          "title": "Targetlanguage",
+          "type": "string"
+        },
+        "source": {
+          "const": "system",
+          "default": "system",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "title": "TranslationState",
+      "type": "object",
+      "required": [
+        "enabled",
+        "targetLanguage",
+        "source"
+      ]
+    }
+  },
+  "title": "拾答本地服务协议"
+}

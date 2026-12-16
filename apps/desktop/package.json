@@ -1,0 +1,38 @@
+{
+  "name": "@shida/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:main": "esbuild src/main/index.ts --platform=node --bundle --external:electron --external:ws --outfile=dist/main/index.cjs",
+    "build:preload": "esbuild src/preload/index.ts --platform=node --bundle --external:electron --outfile=dist/preload/index.cjs",
+    "build:renderer": "vite build",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer",
+    "start": "npm run build && electron .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@shida/answer-view": "1.0.0",
+    "@shida/contracts": "1.0.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.1",
+    "electron": "43.3.0",
+    "esbuild": "^0.27.0",
+    "jsdom": "^27.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.3",
+    "vitest": "^4.0.0"
+  }
+}
