@@ -4,7 +4,7 @@ import asyncio
 import hmac
 import os
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from starlette.requests import HTTPConnection
+from starlette.types import ASGIApp, Receive, Scope, Send, Message
 
 from shida_core import models as m
 from shida_core.api.management import mount_management
@@ -27,6 +28,63 @@ def _error(
     error = m.ErrorResponse(code=code, message=message, command_id=command_id)
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else {}
     return JSONResponse(error.wire(), status_code=status, headers=headers)
+
+
+class _Guard:
+    """在路由解析之前完成认证和有界接收，分块请求不能绕过大小限制。"""
+
+    def __init__(self, app: ASGIApp, authorized: Callable[[HTTPConnection], bool]) -> None:
+        self.app = app
+        self.authorized = authorized
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """先拒绝未授权连接；只有完整且合规的请求才可进入业务事务。"""
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        conn = HTTPConnection(scope)
+        if not self.authorized(conn):
+            await _error(401, m.ErrorCode.UNAUTHORIZED, "启动凭据无效")(scope, receive, send)
+            return
+        path = scope["path"]
+        limit = 1 << 20
+        if path == "/v1/library/documents" and scope["method"] == "POST":
+            limit = 64 << 20
+        elif path == "/v1/visual-submissions":
+            limit = 24 << 20
+        large = _error(413, m.ErrorCode.PAYLOAD_TOO_LARGE, "请求体过大")
+        for value in conn.headers.getlist("content-length"):
+            if not value.isascii() or not value.isdigit() or len(value) > 20 or int(value) > limit:
+                await large(scope, receive, send)
+                return
+
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                await large(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body"):
+                break
+
+        async def bounded() -> Message:
+            """交付一次后释放缓冲；后续断连通知仍从原连接读取。"""
+            nonlocal body
+            if body is None:
+                return await receive()
+            data, body = bytes(body), None
+            return {"type": "http.request", "body": data}
+
+        try:
+            await self.app(scope, bounded, send)
+        except m.CommandError as exc:
+            await _error(exc.status, exc.code, str(exc))(scope, receive, send)
+        except sqlite3.Error:
+            await _error(500, m.ErrorCode.INTERNAL_ERROR, "本地存储不可用")(scope, receive, send)
 
 
 def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
@@ -70,19 +128,7 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
         lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None
     )
 
-    @app.middleware("http")
-    async def guard(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        """先认证后解析请求体，防止匿名请求从校验错误探测协议。"""
-        if not authorized(request):
-            return _error(401, m.ErrorCode.UNAUTHORIZED, "启动凭据无效")
-        try:
-            return await call_next(request)
-        except m.CommandError as exc:
-            return _error(exc.status, exc.code, str(exc))
-        except sqlite3.Error:
-            return _error(500, m.ErrorCode.INTERNAL_ERROR, "本地存储不可用")
+    app.add_middleware(_Guard, authorized=authorized)
 
     @app.get("/v1/runtime")
     async def runtime() -> dict:
@@ -99,12 +145,12 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
     @app.get("/v1/providers/asr")
     async def asr_status() -> dict:
         """只返回可展示的状态。"""
-        return app.state.core.tracks.config.status().wire()
+        return app.state.core.providers.asr.status().wire()
 
     @app.post("/v1/providers/asr/probe")
     async def probe_asr() -> dict:
         """临时连接不注册到音轨，不打开设备，也绝不把握手头或网络异常返回前端。"""
-        config = app.state.core.tracks.config
+        config = app.state.core.providers.asr
         if not config.status().configured:
             return {"ok": False, "message": "未配置语音识别密钥"}
         adapter = DoubaoRealtimeAsrAdapter(config)
@@ -137,7 +183,7 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
             return _error(
                 409, m.ErrorCode.CONFLICT, "请先停止音轨再更换语音配置"
             )
-        manager.config = config
+        app.state.core.providers.asr = config
         return JSONResponse(config.status().wire())
 
     @app.post("/v1/commands")
@@ -186,11 +232,12 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
         except (ValueError, m.CommandError):
             await ws.close(code=1008, reason="INVALID_ARGUMENT")
             return
+        stream = core.events(sid, cursor, epoch)
         await ws.accept()
 
         async def send_events() -> None:
             """断号提示后关闭，要求客户端用新快照的游标重新订阅。"""
-            async for event in core.events(sid, cursor, epoch):
+            async for event in stream:
                 await ws.send_json(event.wire())
             await ws.close()
 
@@ -199,22 +246,16 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
             while (await ws.receive())["type"] != "websocket.disconnect":
                 pass
 
-        tasks = [
-            asyncio.create_task(send_events()),
-            asyncio.create_task(receive_disconnect()),
-        ]
         try:
-            done, _ = await asyncio.wait(
-                tasks, return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in done:
-                task.result()
-        except WebSocketDisconnect:
+            # 对端断开与宿主取消可能同时发生。结构化回收避免二次取消打断
+            # finally 中的 gather，导致发送协程脱离连接生命周期。
+            async with asyncio.TaskGroup() as group:
+                tasks = (group.create_task(send_events()), group.create_task(receive_disconnect()))
+                _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+        except* WebSocketDisconnect:
             pass
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
     mount_management(app)
     return app

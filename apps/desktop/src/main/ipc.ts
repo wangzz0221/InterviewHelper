@@ -5,14 +5,14 @@ import type {ManagementApi} from '../bridge';
 import {extensions, validId} from './management';
 import type {CommandEnvelope} from '@shida/contracts';
 import type {AsrInput, Binding, BusinessType, WindowAction} from '../bridge';
-import {CredentialError} from './credentials';
+import {CredentialError} from './credentialVault';
 import type {CoreSupervisor} from './coreSupervisor';
 import type {WindowManager} from './windowManager';
 
 const allowed = new Set<BusinessType>([
   'Session.Preflight', 'Session.Start', 'Session.End', 'Question.Ask', 'Question.Edit',
   'Answer.Retry', 'Answer.Cancel',
-  'Session.SetMode', 'Question.Confirm', 'Question.Dismiss', 'Translation.SetEnabled',
+  'Session.SetMode', 'Session.SetGrant', 'Question.Confirm', 'Question.Dismiss', 'Translation.SetEnabled',
   'Track.Start', 'Track.Stop', 'Track.SetTranscription', 'Transcript.Correct',
 ]);
 

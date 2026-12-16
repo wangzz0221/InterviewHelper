@@ -7,7 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from pydantic import SecretStr
 from websockets.exceptions import InvalidURI, WebSocketException
 
 from shida_core import models as m
@@ -20,11 +19,11 @@ from shida_core.audio.capture import (
 from shida_core.audio.pipeline import FRAME_BYTES, FRAME_MS
 from shida_core.providers.doubao_asr import (
     AsrAdapter,
-    AsrConfig,
     AsrError,
     DoubaoRealtimeAsrAdapter,
     Recognition,
 )
+from shida_core.providers.registry import ProviderRegistry
 from shida_core.storage.db import SQLiteWriter, append_event, now
 
 _BACKOFF = (1, 2, 4)
@@ -80,13 +79,14 @@ class TrackManager:
         notify: Callable[[], None],
         finalize: Callable[[m.TranscriptSegment], None],
         note_partial: Callable[[str], None],
+        providers: ProviderRegistry,
     ) -> None:
         self.store = store
         self.epoch = epoch
         self.notify = notify
         self.finalize = finalize
         self.note_partial = note_partial
-        self.config = AsrConfig(api_key=SecretStr(""))
+        self.providers = providers
         self.active: dict[m.TrackSource, _Run] = {}
         self._started = time.monotonic()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -112,7 +112,7 @@ class TrackManager:
         source = payload.source
         if source in self.active:
             raise m.CommandError(m.ErrorCode.CONFLICT, "音轨已开启")
-        if not self.config.status().configured:
+        if not self.providers.asr.status().configured:
             raise m.CommandError(
                 m.ErrorCode.INVALID_ARGUMENT, "请先配置语音识别密钥", 400
             )
@@ -329,7 +329,7 @@ class TrackManager:
             )
         )
         run.capture = capture
-        adapter = DoubaoRealtimeAsrAdapter(self.config)
+        adapter = DoubaoRealtimeAsrAdapter(self.providers.asr)
         run.adapter = adapter
         tasks: list[asyncio.Task[None]] = []
         try:

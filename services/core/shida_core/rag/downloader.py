@@ -167,6 +167,7 @@ class ModelDownloader:
                 if self.index.cloud is None:
                     self.index.cancel_rebuild()
                     self.index.adapter = local
+                    self.index.invalidate()
             status.state = "completed"
             status.total_bytes = status.downloaded_bytes
             status.message = "模型校验与本地推理自检通过"

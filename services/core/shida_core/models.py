@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 from pydantic.alias_generators import to_camel
 
 PROTOCOL_VERSION: Final = "1.0"
-SCHEMA_VERSION: Final = 3
+SCHEMA_VERSION: Final = 4
 CAPABILITIES = [
     "manualQuestions",
     "mockStream",
@@ -42,6 +42,7 @@ class ErrorCode(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     SESSION_NOT_ACTIVE = "SESSION_NOT_ACTIVE"
     TASK_CANCELLED = "TASK_CANCELLED"
+    PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -87,7 +88,7 @@ class RuntimeInfo(WireModel):
 
     protocol_version: Literal["1.0"] = PROTOCOL_VERSION
     service_epoch: str
-    schema_version: Literal[3] = SCHEMA_VERSION
+    schema_version: Literal[4] = SCHEMA_VERSION
     status: Literal["ready"] = "ready"
     capabilities: list[str] = Field(default_factory=lambda: CAPABILITIES.copy())
 
@@ -582,6 +583,31 @@ class TranslationPayload(WireModel):
     target_language: Language | None = None
 
 
+GrantCapability = Literal["vision_cloud", "semantic_judge_cloud"]
+
+
+class GrantPayload(WireModel):
+    """云能力必须按场次、用途分别授权。"""
+
+    capability: GrantCapability
+    enabled: bool
+
+
+class GrantCommand(SessionCommand):
+    """当前代次内授予或撤销权限。"""
+
+    type: Literal["Session.SetGrant"]
+    payload: GrantPayload
+
+
+class GrantResult(WireModel):
+    """版本只用于外发前复核，不是可跨代次复用的凭据。"""
+
+    capability: GrantCapability
+    grant_version: int
+    active: bool
+
+
 class ModeCommand(SessionCommand):
     """切换问答模式。"""
 
@@ -611,7 +637,8 @@ class TranslationCommand(SessionCommand):
 
 
 Command = Annotated[
-    ModeCommand
+    GrantCommand
+    | ModeCommand
     | ConfirmCommand
     | DismissCommand
     | TranslationCommand
@@ -701,6 +728,7 @@ class Snapshot(SessionInfo):
     segments: list[TranscriptSegment]
     translation: TranslationState = Field(default_factory=TranslationState)
     translations: dict[str, str] = Field(default_factory=dict)
+    grants: list[GrantResult] = Field(default_factory=list)
     candidates: list[QuestionCandidate] = Field(default_factory=list)
 
 
@@ -726,6 +754,7 @@ class CommandReceipt(WireModel):
         | TaskInfo
         | TrackState
         | TranscriptSegment
+        | GrantResult
         | ModePayload
         | TranslationState
         | QuestionCandidate
@@ -745,6 +774,7 @@ class DeltaPayload(TaskInfo):
     """增量只携带该片原文和写入后的片号。"""
 
     delta: str
+    from_seq: int = Field(ge=1)
 
 
 class SnapshotRequired(WireModel):
@@ -756,7 +786,7 @@ class SnapshotRequired(WireModel):
 class EventBase(WireModel):
     """事件公共头，不把连接级提示误作已提交事件。"""
 
-    schema_version: Literal[3] = SCHEMA_VERSION
+    schema_version: Literal[4] = SCHEMA_VERSION
     service_epoch: str
     event_id: str
     session_id: str
@@ -787,11 +817,16 @@ class TaskEvent(EventBase):
 
 
 class DeltaEvent(EventBase):
-    """流式正文必须同时绑定任务坐标和提交游标。"""
+    """临时增量不占用持久游标。"""
 
-    committed_seq: int
     type: Literal["Answer.Delta"]
     payload: DeltaPayload
+
+
+class LegacyDeltaEvent(DeltaEvent):
+    """仅旧库回放保留原始提交游标，读取时补齐起始片号。"""
+
+    committed_seq: int
 
 
 class SnapshotNotice(EventBase):

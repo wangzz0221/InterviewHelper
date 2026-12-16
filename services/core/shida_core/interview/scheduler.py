@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from shida_core import models as m
 from shida_core.interview.detector import classify
+from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.prompts import layers
 from shida_core.storage.db import append_event, session_scope, task_info
 
@@ -54,6 +55,7 @@ def lookup(db: sqlite3.Connection, session_id: str, task_id: str) -> m.TaskInfo:
 
 
 def finish(
+    live: LiveAnswerBuffer,
     db: sqlite3.Connection,
     epoch: str,
     session_id: str,
@@ -62,8 +64,10 @@ def finish(
     error_message: str | None = None,
 ) -> m.TaskInfo:
     """仅运行中可转终态；旧引用即使迟到也不能重复发布终包。"""
+    live.flush(task.task_id)
     changed = db.execute(
-        "UPDATE answer_tasks SET status=? WHERE task_id=? AND status='running'",
+        "UPDATE answer_tasks SET status=?, outbound_stage="
+        "CASE WHEN outbound_stage='none' THEN 'none' ELSE 'done' END WHERE task_id=? AND status='running'",
         (status, task.task_id),
     ).rowcount
     if not changed:
@@ -78,6 +82,7 @@ def finish(
 
 
 def stop_running(
+    live: LiveAnswerBuffer,
     db: sqlite3.Connection,
     epoch: str,
     session_id: str,
@@ -95,7 +100,7 @@ def stop_running(
         else m.TerminalStatus.CANCELLED
     )
     for row in rows:
-        finish(db, epoch, session_id, task_info(row), status)
+        finish(live, db, epoch, session_id, task_info(row), status)
     return [row["task_id"] for row in rows]
 
 
@@ -111,7 +116,7 @@ def manual_busy(db: sqlite3.Connection, sid: str) -> bool:
     )
 
 
-def supersede_auto(db: sqlite3.Connection, epoch: str, sid: str) -> list[str]:
+def supersede_auto(live: LiveAnswerBuffer, db: sqlite3.Connection, epoch: str, sid: str) -> list[str]:
     """和新题在同一事务内封存自动任务；校验失败一起回滚，提交前不取消协程。"""
     rows = db.execute(
         "SELECT * FROM task_details WHERE session_id=? AND status='running' "
@@ -119,18 +124,19 @@ def supersede_auto(db: sqlite3.Connection, epoch: str, sid: str) -> list[str]:
         (sid,),
     ).fetchall()
     for row in rows:
-        finish(db, epoch, sid, task_info(row), m.TerminalStatus.SUPERSEDED)
+        finish(live, db, epoch, sid, task_info(row), m.TerminalStatus.SUPERSEDED)
     return [row["task_id"] for row in rows]
 
 
 def submit(
+    live: LiveAnswerBuffer,
     db: sqlite3.Connection,
     epoch: str,
     command: QuestionCommand,
     *,
     source: str = "manual",
     kind: m.QuestionKind | None = None,
-    package_prompt: str = "",
+    package: m.InterviewPackage | None = None,
 ) -> tuple[m.TaskInfo, list[str]]:
     """在命令事务中登记新版本和尝试，返回提交后才可停止的旧任务。"""
     sid = command.session_id
@@ -141,7 +147,7 @@ def submit(
     content_format = payload.content_format
     if isinstance(command, m.AskCommand):
         if source != "auto":
-            replaced = supersede_auto(db, epoch, sid)
+            replaced = supersede_auto(live, db, epoch, sid)
         qid = uuid4().hex
         detected = classify(
             command.payload.text, bool(payload.parent_question_id)
@@ -168,7 +174,7 @@ def submit(
         revision = previous["question_revision"]
         if command.expected_version not in (None, revision):
             raise m.CommandError(m.ErrorCode.CONFLICT, "题目已修订，请刷新快照")
-        replaced = stop_running(db, epoch, sid, qid)
+        replaced = stop_running(live, db, epoch, sid, qid)
         # 编辑和重答是用户主动操作，不能让下一条自动句中断它们。
         db.execute(
             "UPDATE questions SET trigger_source='manual' WHERE question_id=?",
@@ -230,7 +236,7 @@ def submit(
         )
     aid, tid = uuid4().hex, uuid4().hex
     prompt = layers.merge(
-        layers.read_layers(db), package_prompt, payload.one_shot_instruction or ""
+        layers.read_layers(db), package.package_prompt if package else "", payload.one_shot_instruction or ""
     )
     # 协议默认值不能区分省略 mock 和显式 {}。快照单独保留调度意图，
     # 不改变历史命令摘要，也不把此元数据作为提示词发给模型。
@@ -246,9 +252,16 @@ def submit(
             json.dumps(prompt, ensure_ascii=False),
         ),
     )
+    # 专稿直出、模拟及只登记请求均不经过外发队列。
+    row = db.execute(
+        "SELECT kind,text FROM questions JOIN question_versions USING(question_id) "
+        "WHERE question_version_id=?", (version_id,)
+    ).fetchone()
+    draft = row["kind"] == "intro" and layers.introduction(row["text"], package)
+    stage = "queued" if not draft and prompt["requestMode"] == "generate" else "none"
     db.execute(
-        "INSERT INTO answer_tasks(task_id, answer_version_id) VALUES (?, ?)",
-        (tid, aid),
+        "INSERT INTO answer_tasks(task_id, answer_version_id, outbound_stage) VALUES (?, ?, ?)",
+        (tid, aid, stage),
     )
     task = lookup(db, sid, tid)
     append_event(db, epoch, sid, event, task.wire())
@@ -263,27 +276,23 @@ def request_mode(payload: m.AskPayload | m.RetryPayload) -> str:
 
 
 def accept_frame(
-    db: sqlite3.Connection,
+    live: LiveAnswerBuffer,
     epoch: str,
     session_id: str,
     binding: m.TaskInfo,
     delta: str | None,
+    status: m.TerminalStatus = m.TerminalStatus.COMPLETED,
+    error: str | None = None,
 ) -> bool:
-    """绑定的是写入前的流坐标；重复、跳号、串台、终态后的帧全部丢弃。"""
-    current = lookup(db, session_id, binding.task_id)
-    if current.status != "running" or current != binding:
+    """普通帧只比对内存坐标；终态与最后一段原文共同提交。"""
+    if not live.matches(session_id, binding):
         return False
-    if delta is None:
-        finish(db, epoch, session_id, current, m.TerminalStatus.COMPLETED)
+    if delta is not None:
+        live.append(binding.task_id, delta)
     else:
-        db.execute(
-            "UPDATE answer_versions SET source_text=source_text || ?, "
-            "delta_seq=delta_seq+1 WHERE answer_version_id=?",
-            (delta, current.answer_version_id),
-        )
-        payload = current.wire()
-        payload.update(delta=delta, deltaSeq=current.delta_seq + 1)
-        append_event(db, epoch, session_id, "Answer.Delta", payload)
+        with live.store.transaction() as db:
+            finish(live, db, epoch, session_id, binding, status, error)
+        live.discard(binding.task_id)
     return True
 
 

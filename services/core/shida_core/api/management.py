@@ -7,6 +7,7 @@ from pydantic import Field, ValidationError
 
 from shida_core import models as m
 from shida_core.prompts import layers
+from shida_core.providers.registry import Capability
 from shida_core.providers.openai_llm import GenerationError, LlmConfig
 from shida_core.rag.embeddings import EmbeddingConfig
 from shida_core.rag.parsers import ImportDocument
@@ -76,23 +77,35 @@ def mount_management(app: FastAPI) -> None:
     @app.get("/v1/providers/llm")
     async def llm_status() -> dict:
         """只暴露生成服务独立槽位的脱敏配置。"""
-        return core().llm.status().wire()
+        return core().providers.model(Capability.CHAT).status().wire()
 
     @app.put("/v1/providers/llm")
     async def configure_llm(request: Request) -> dict:
         """不复用语音或向量密钥，失败不改变现有配置。"""
         config = await _body(request, LlmConfig)
-        core().llm = core().llm.configured(config)
+        core().providers.configure(Capability.CHAT, config)
         return await llm_status()
 
     @app.post("/v1/providers/llm/probe")
     async def probe_llm() -> dict:
         """探测不接收用户问题，只返回固定分类。"""
         try:
-            await core().llm.probe()
+            await core().providers.model(Capability.CHAT).probe()
         except GenerationError as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": "回答服务可用"}
+
+    @app.get("/v1/providers/vision")
+    async def vision_status() -> dict:
+        """只展示视觉槽配置，不探测、不发送图像。"""
+        return core().providers.model(Capability.VISION).status().wire()
+
+    @app.put("/v1/providers/vision")
+    async def configure_vision(request: Request) -> dict:
+        """视觉凭据独立校验，不能回退到回答服务。"""
+        config = await _body(request, LlmConfig)
+        core().providers.configure(Capability.VISION, config)
+        return await vision_status()
 
     @app.get("/v1/prompts")
     async def prompts() -> dict:
@@ -130,12 +143,12 @@ def mount_management(app: FastAPI) -> None:
     @app.get("/v1/providers/embedding")
     async def provider() -> dict:
         """仅公开脱敏状态。"""
-        return core().library.index.status().wire()
+        return core().providers.index.status().wire()
 
     @app.put("/v1/providers/embedding")
     async def configure(request: Request) -> dict:
         """配置和外发授权相互独立。"""
-        await core().library.index.configure_async(await _body(request, EmbeddingConfig))
+        await core().providers.index.configure_async(await _body(request, EmbeddingConfig))
         return await provider()
 
     @app.get("/v1/providers/embedding/download")
@@ -304,6 +317,6 @@ def mount_management(app: FastAPI) -> None:
         data = await _body(request, Analyze)
         service = core()
         package = await service.packages.analyze_package(
-            package_id, service.llm if data.use_llm else None
+            package_id, service.providers.model(Capability.CHAT) if data.use_llm else None
         )
         return package.wire()

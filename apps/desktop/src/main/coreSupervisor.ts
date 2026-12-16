@@ -8,10 +8,9 @@ import {
 } from '@shida/contracts';
 import type {EmbeddingProviderStatus, LlmProviderStatus} from '@shida/contracts';
 import type {AudioDevices, EmbeddingInput, ImportMeta, LlmInput, StreamUpdate} from '../bridge';
-import type {SealedFile} from './credentials';
-import {ModelCredentials, publicEmbedding, publicLlm} from './modelCredentials';
+import {AsrCredentials, CredentialError, type CredentialVault, ModelCredentials,
+  publicEmbedding, publicLlm} from './credentialVault';
 import {importSelected, resources} from './management';
-import {AsrCredentials, CredentialError, type CredentialStore} from './credentials';
 import {watchSession} from './eventStream';
 
 interface Ready {
@@ -58,19 +57,22 @@ export class CoreSupervisor {
   readonly asr: AsrCredentials;
 
   readonly llm: ModelCredentials<LlmInput, LlmProviderStatus>;
+  readonly vision: ModelCredentials<LlmInput, LlmProviderStatus>;
   readonly embedding: ModelCredentials<EmbeddingInput, EmbeddingProviderStatus>;
   readonly management = resources(this.request.bind(this));
 
-  constructor(private readonly notify: (value: RuntimeInfo|null) => void, store?: CredentialStore,
-      llm?: SealedFile, embedding?: SealedFile) {
-    this.llm = new ModelCredentials<LlmInput, LlmProviderStatus>('llm', llm,
-        data => this.request('/providers/llm', data, data ? 'PUT' : 'GET'), publicLlm);
-    this.embedding = new ModelCredentials<EmbeddingInput, EmbeddingProviderStatus>('embedding', embedding,
+  constructor(private readonly notify: (value: RuntimeInfo|null) => void, vault?: CredentialVault) {
+    const model = (slot: 'llm'|'vision') =>
+      new ModelCredentials<LlmInput, LlmProviderStatus>(slot, vault?.file(slot),
+          data => this.request('/providers/' + slot, data, data ? 'PUT' : 'GET'), publicLlm);
+    this.llm = model('llm');
+    this.vision = model('vision');
+    this.embedding = new ModelCredentials<EmbeddingInput, EmbeddingProviderStatus>('embedding', vault?.file('embedding'),
         data => this.request('/providers/embedding', data, data ? 'PUT' : 'GET'), publicEmbedding);
     this.asr = new AsrCredentials({
       get: () => this.request('/providers/asr'),
       put: config => this.request('/providers/asr', config, 'PUT'),
-    }, store);
+    }, vault?.asr);
   }
 
   importFile(path: string, meta: ImportMeta) {
@@ -149,7 +151,7 @@ export class CoreSupervisor {
         // 首次连接或离线恢复仅注入凭据，绝不自动创建、重启音轨。
         if (this.restoredEpoch !== serviceEpoch) {
           // 每个槽独立处理自己的解密/同步错误，不恢复采集、不探测云端。
-          for (const slot of [this.asr, this.llm, this.embedding]) {
+          for (const slot of [this.asr, this.llm, this.embedding, this.vision]) {
             if (child !== this.child) return this.health;
             await slot.restore();
           }

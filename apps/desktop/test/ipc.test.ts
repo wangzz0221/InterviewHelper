@@ -108,7 +108,7 @@ it('IPC-03 启动回执晚于紧停时补发取消，不得重开窗口', async 
     code: 'OK', commandId: 'start', sessionId: 'late', committedSeq: 1,
     result: {sessionId: 'late', serviceEpoch: 'first', status: 'active', scenario: 'general',
       startedAt: '2026-01-01', committedSeq: 1, questionCount: 0, questions: [],
-      triggerMode: 'auto', candidates: [], translations: {},
+      triggerMode: 'auto', candidates: [], grants: [], translations: {},
       translation: {enabled: false, targetLanguage: 'zh-CN', source: 'system'},
       tracks: [], segments: []},
   });

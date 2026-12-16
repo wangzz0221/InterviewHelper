@@ -162,6 +162,20 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
     return () => { off(); window.removeEventListener('resize', resize); };
   }, [id]);
 
+  useEffect(() => {
+    if (!session.needsSnapshot || !connected) return;
+    // 纯投影只标记缺口，避免在 React 状态更新器重复执行 IPC。切场、换代后丢弃旧响应。
+    let stale = false;
+    const epoch = session.serviceEpoch;
+    void window.shida.snapshot(id).then(snapshot => {
+      if (!stale) setSession(previous => previous.serviceEpoch === epoch && previous.needsSnapshot ?
+        project(previous, {kind: 'snapshot', snapshot}) : previous);
+    }).catch(() => {
+      if (!stale) setError('回答增量不连续，暂未取得完整快照');
+    });
+    return () => { stale = true; };
+  }, [id, connected, session.needsSnapshot, session.serviceEpoch, session.committedSeq]);
+
   const [changing, setChanging] = useState(false);
   const [settingError, setSettingError] = useState('');
   const hidden = compact || state.layout === 'collapsed';

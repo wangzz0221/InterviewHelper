@@ -20,7 +20,7 @@ export function segment(text: string, overrides: Partial<TranscriptSegment> = {}
 }
 
 export const header = {
-  schemaVersion: 3, sessionId: 'live', serviceEpoch: 'epoch', eventId: 'e', occurredAt: '2026-01-01',
+  schemaVersion: 4, sessionId: 'live', serviceEpoch: 'epoch', eventId: 'e', occurredAt: '2026-01-01',
 } as const;
 
 export function audio(event: AudioEvent): StreamUpdate {

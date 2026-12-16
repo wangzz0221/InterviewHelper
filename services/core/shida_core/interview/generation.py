@@ -7,6 +7,7 @@ from contextlib import aclosing
 
 from shida_core import models as m
 from shida_core.interview import scheduler
+from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.packages.manager import PackageManager
 from shida_core.prompts import layers
 from shida_core.providers.openai_llm import (
@@ -14,6 +15,7 @@ from shida_core.providers.openai_llm import (
     GenerationError,
     OpenAiCompatibleStreamAdapter,
 )
+from shida_core.providers.registry import Capability, ProviderRegistry
 from shida_core.storage.db import SQLiteWriter
 
 
@@ -66,17 +68,26 @@ class AnswerEngine:
     def __init__(
         self,
         store: SQLiteWriter,
+        live: LiveAnswerBuffer,
+        providers: ProviderRegistry,
         packages: PackageManager,
         current_epoch: Callable[[], str],
         notify: Callable[[], None],
     ) -> None:
         """复用协调器的连接、包管理器和事件唤醒入口，不另建写连接。"""
         self.store = store
+        self.live = live
+        self.providers = providers
         self.packages = packages
         self.current_epoch = current_epoch
         self.notify = notify
 
-    async def generate(
+    async def generate(self, epoch: str, sid: str, task: m.TaskInfo) -> None:
+        """回答独占优先权而非翻译并发槽，检索、取消和异常都在作用域内。"""
+        async with self.providers.answering():
+            await self._generate(epoch, sid, task, self.providers.model(Capability.CHAT))
+
+    async def _generate(
         self,
         epoch: str,
         sid: str,
@@ -107,9 +118,8 @@ class AnswerEngine:
             nonlocal task
             if epoch != self.current_epoch():
                 return False
-            with self.store.transaction():
-                if not scheduler.accept_frame(db, epoch, sid, task, delta):
-                    return False
+            if not scheduler.accept_frame(self.live, epoch, sid, task, delta):
+                return False
             task = task.model_copy(update={"delta_seq": task.delta_seq + 1})
             self.notify()
             return True
@@ -135,6 +145,10 @@ class AnswerEngine:
                     if package and not self.packages.frozen(version):
                         raise GenerationError("面试包已删除，请重新选择资料")
                     self.store.record_evidence(task.answer_version_id, hits)
+                    db.execute(
+                        "UPDATE answer_tasks SET outbound_stage='sending' WHERE task_id=?",
+                        (task.task_id,),
+                    )
                 # 直到上一步重新验证权限并提交快照之后，才允许向回答槽位发起一次请求。
                 request = layers.messages(
                     text, snapshot, hits, package, parent,
@@ -159,8 +173,5 @@ class AnswerEngine:
         # CancelledError 不在上述分支内：取消方先在事务内写终态，再中断网络。
         if epoch != self.current_epoch():
             return
-        with self.store.transaction():
-            if scheduler.lookup(db, sid, task.task_id) != task:
-                return
-            scheduler.finish(db, epoch, sid, task, status, error)
-        self.notify()
+        if scheduler.accept_frame(self.live, epoch, sid, task, None, status, error):
+            self.notify()

@@ -10,16 +10,19 @@ from uuid import uuid4
 from shida_core import models as m
 from shida_core.audio.manager import TrackManager
 from shida_core.interview import scheduler
-from shida_core.interview.detector import Detection, QuestionDetector, classify
-from shida_core.interview.generation import AnswerEngine, parent_text
+from shida_core.interview.detector import Detection, QuestionDetector
+from shida_core.interview.generation import AnswerEngine
+from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.interview.translation import TranslationWorker
 from shida_core.packages.manager import PackageManager, correct_hotwords
-from shida_core.providers.openai_llm import (
-    NOT_CONFIGURED,
-    OpenAiCompatibleStreamAdapter,
-)
+from shida_core.providers.openai_llm import OpenAiCompatibleStreamAdapter
+from shida_core.providers.registry import Capability
 from shida_core.rag.library import Library
-from shida_core.storage.db import SQLiteWriter, append_event, now
+from shida_core.sessions.detection import prepare
+from shida_core.sessions.effects import Context, PostCommit
+from shida_core.sessions.handlers import HANDLERS, candidate, question
+from shida_core.sessions.subscription import subscribe
+from shida_core.storage.db import SQLiteWriter
 
 
 class SessionCoordinator:
@@ -28,30 +31,36 @@ class SessionCoordinator:
     def __init__(self, data_dir: Path) -> None:
         self.epoch = uuid4().hex
         self.store = SQLiteWriter(data_dir, self.epoch)
+        self.live = LiveAnswerBuffer(self.store)
         self.scheduler = scheduler.AnswerScheduler()
         self.library = Library(self.store, data_dir)
         self.packages = PackageManager(self.store, self.library.retriever)
-        self._changed = asyncio.Event()
-        self.llm = OpenAiCompatibleStreamAdapter()
+        self.changed = asyncio.Event()
+        self.providers = self.library.providers
         self.answers = AnswerEngine(
-            self.store, self.packages, lambda: self.epoch, self._notify
+            self.store, self.live, self.providers, self.packages, lambda: self.epoch, self._notify
         )
         self.detector = QuestionDetector(self._detected)
         self.translator = TranslationWorker(
-            self.store, lambda: self.epoch, self._notify
+            self.store, self.providers, lambda: self.epoch, self._notify
         )
         self.tracks = TrackManager(
             self.store, lambda: self.epoch, self._notify, self.finalize_segment,
-            self.detector.note_partial,
+            self.detector.note_partial, self.providers,
         )
         self._draining: dict[str, str] = {}
         self._ending = False
         self._drain_lock = asyncio.Lock()
 
+    @property
+    def llm(self) -> OpenAiCompatibleStreamAdapter:
+        """保留只读回答槽入口，配置替换统一经过注册表。"""
+        return self.providers.model(Capability.CHAT)
+
     def _notify(self) -> None:
         """广播仅用于唤醒；每个订阅者凭自己的游标读库，慢客户端不会堆积队列。"""
-        self._changed.set()
-        self._changed = asyncio.Event()
+        self.changed.set()
+        self.changed = asyncio.Event()
 
     async def close(self) -> None:
         """先回收所有生产者，再释放单写连接。"""
@@ -64,12 +73,15 @@ class SessionCoordinator:
             await asyncio.gather(self.library.index.job, return_exceptions=True)
         await self.tracks.close()
         await self.scheduler.close()
+        for tid in list(self.live.running):
+            self.live.discard(tid)
         self.store.db.close()
 
     def snapshot(self, session_id: str) -> m.Snapshot:
         """按同一提交点读取问题树与游标。"""
         with self.store.transaction(write=False):
             snapshot = self.store.snapshot(session_id, self.epoch)
+            self.live.overlay(snapshot)
             for track in snapshot.tracks:
                 run = self.tracks.active.get(track.source)
                 if (
@@ -79,11 +91,6 @@ class SessionCoordinator:
                 ):
                     track.level = run.state.level
             return snapshot
-
-    def _package_prompt(self, sid: str) -> str:
-        """从启动时版本取得岗位指令，不能由问题载荷伪造版本。"""
-        package = self.packages.frozen(self.store.info(sid).package_version_id)
-        return package.package_prompt if package else ""
 
     def finalize_segment(self, segment: m.TranscriptSegment) -> None:
         """双轨首次定稿的唯一入口。先落库去重，提交成功后才启动判题与翻译。"""
@@ -107,173 +114,24 @@ class SessionCoordinator:
                 info.trigger_mode,
                 scheduler.manual_busy(self.store.db, sid),
             )
-            self.translator.submit(segment, self.llm)
+            self.translator.submit(segment)
+
+    def _context(self) -> Context:
+        """事务内读取同一代次，处理器不直接操作协程。"""
+        return Context(self.store, self.epoch, self.live, self.tracks,
+                       self.packages, self.providers, self._ending)
 
     async def _detected(self, detection: Detection) -> None:
-        """自动通道无权抢占主动任务；后台候选只做本地预览，绝不排队自动重发。"""
-        sid = detection.session_id
-        info = self.store.info(sid)
-        if (
-            self._ending
-            or info.status != "active"
-            or info.trigger_mode != detection.mode
-        ):
+        """判题只在异步预览完成后打开事务，复用正式受理和提交路径。"""
+        command = await prepare(self, detection)
+        if command is None:
             return
-        db = self.store.db
-        last = db.execute(
-            "SELECT question_id FROM questions WHERE session_id=? ORDER BY rowid DESC LIMIT 1",
-            (sid,),
-        ).fetchone()
-        kind = classify(detection.text, bool(last))
-        parent = last[0] if last and kind == "followup" else None
-        epoch = self.epoch
-        if (
-            detection.mode == "auto"
-            and not detection.candidate_only
-            and not detection.blocked
-            and not scheduler.manual_busy(db, sid)
-        ):
-            # 检查与登记之间没有 await，用户主动任务不可能在空隙中被覆盖。
-            ask = m.AskCommand(
-                type="Question.Ask",
-                command_id=uuid4().hex,
-                session_id=sid,
-                payload=m.AskPayload(
-                    text=detection.text,
-                    parent_question_id=parent,
-                    segment_ids=detection.segment_ids,
-                ),
-            )
-            with self.store.transaction():
-                task, _ = scheduler.submit(
-                    db,
-                    epoch,
-                    ask,
-                    source="auto",
-                    kind=kind,
-                    package_prompt=self._package_prompt(sid),
-                )
-            self.scheduler.schedule(
-                task, self.answers.generate(epoch, sid, task, self.llm)
-            )
-        else:
-            version = info.package_version_id
-            generation = self.detector.generation
-            query = (
-                parent_text(db, sid, parent) + " " + detection.text
-            ).strip()
-            evidence = await self.library.retriever.search(
-                query,
-                self.store.session_scope(sid),
-                package_version_id=version,
-                local_only=True,
-            )
-            current = self.store.info(sid)
-            if (
-                self._ending
-                or current.status != "active"
-                or current.trigger_mode != detection.mode
-                or epoch != self.epoch
-                or generation != self.detector.generation
-            ):
-                return
-            candidate = m.QuestionCandidate(
-                candidate_id=uuid4().hex,
-                session_id=sid,
-                text=detection.text,
-                kind=kind,
-                segment_ids=detection.segment_ids,
-                parent_question_id=parent,
-                status="pending",
-                evidence_preview=evidence,
-                created_at=now(),
-            )
-            with self.store.transaction():
-                db.execute(
-                    "INSERT INTO question_candidates(candidate_id,session_id,text,kind,"
-                    "segment_ids,parent_question_id,status,evidence_preview,created_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?)",
-                    (
-                        candidate.candidate_id,
-                        sid,
-                        candidate.text,
-                        kind,
-                        json.dumps(candidate.segment_ids),
-                        parent,
-                        candidate.status,
-                        json.dumps([c.wire() for c in evidence]),
-                        candidate.created_at,
-                    ),
-                )
-                append_event(
-                    db, epoch, sid, "Candidate.Updated", candidate.wire()
-                )
-        self._notify()
-
-    def _preflight(self, config: m.SessionConfig) -> m.Preflight:
-        """只宣告已实现能力，禁止静默接受未支持的场景。"""
-        blockers = []
-        if config.package_id:
-            self.packages.get(config.package_id)
-        if config.scenario != "general":
-            blockers.append("仅支持通用面试")
-        if self.store.db.execute(
-            "SELECT 1 FROM sessions WHERE status='active'"
-        ).fetchone():
-            blockers.append("已有活动会话")
-        warnings = []
-        if not self.tracks.config.status().configured:
-            warnings.append("未配置语音识别密钥，仍可手动提问")
-        if not self.llm.status().configured:
-            warnings.append(NOT_CONFIGURED)
-        return m.Preflight(
-            capabilities=m.CAPABILITIES,
-            blockers=blockers,
-            warnings=warnings,
-        )
-
-    def _setup(self, cmd: m.SetupCommand) -> m.CommandReceipt:
-        """预检不消耗会话序号；启动在事务内再次检查单活动约束。"""
-        check = self._preflight(cmd.payload)
-        if cmd.type == "Session.Preflight":
-            return m.CommandReceipt(command_id=cmd.command_id, result=check)
-        if cmd.payload.scenario != "general":
-            raise m.CommandError(
-                m.ErrorCode.INVALID_ARGUMENT, "不支持的场景", 400
-            )
-        if check.blockers:
-            raise m.CommandError(m.ErrorCode.CONFLICT, "已有活动会话")
-        sid = uuid4().hex
-        # 包名、版本和默认模式在启动事务内冻结，读取资料仍须通过实时权限交集。
-        config = cmd.payload
-        package = (
-            self.packages.get(config.package_id) if config.package_id else None
-        )
-        mode = config.trigger_mode or (
-            package.default_trigger_mode if package else "auto"
-        )
-        self.store.db.execute(
-            "INSERT INTO sessions(session_id,scenario,status,started_at,package_id,"
-            "package_version_id,package_name,trigger_mode,use_all_documents) VALUES (?,?,'active',?,?,?,?,?,?)",
-            (
-                sid,
-                config.scenario,
-                now(),
-                config.package_id,
-                package.version_id if package else None,
-                package.name if package else None,
-                mode,
-                config.use_all_documents,
-            ),
-        )
-        append_event(self.store.db, self.epoch, sid, "Session.Started", {})
-        snapshot = self.store.snapshot(sid, self.epoch)
-        return m.CommandReceipt(
-            command_id=cmd.command_id,
-            session_id=sid,
-            committed_seq=snapshot.committed_seq,
-            result=snapshot,
-        )
+        with self.store.transaction():
+            if isinstance(command, m.AskCommand):
+                _, effects = question.handle(self._context(), command, source="auto")
+            else:
+                _, effects = candidate.handle(self._context(), command)
+        self._apply(command.session_id, effects)
 
     @staticmethod
     def _digest(cmd: m.Command) -> str:
@@ -400,184 +258,25 @@ class SessionCoordinator:
             await mic.capture.released()
         return receipt
 
-    def _candidate_command(
-        self, cmd: m.ConfirmCommand | m.DismissCommand
-    ) -> tuple[m.QuestionCandidate | m.TaskInfo, list[str]]:
-        """条件更新只允许本场 pending 转移一次；候选、题目、事件和回执同事务。"""
-        db = self.store.db
-        confirm = isinstance(cmd, m.ConfirmCommand)
-        row = db.execute(
-            "UPDATE question_candidates SET status=?,text=coalesce(?,text) "
-            "WHERE candidate_id=? AND session_id=? AND status='pending' RETURNING *",
-            (
-                "confirmed" if confirm else "dismissed",
-                cmd.payload.edited_text if confirm else None,
-                cmd.payload.candidate_id,
-                cmd.session_id,
-            ),
-        ).fetchone()
-        if not row:
-            raise m.CommandError(m.ErrorCode.CONFLICT, "候选不存在或已处理")
-        candidate = self.store.candidate(row)
-        append_event(
-            db,
-            self.epoch,
-            cmd.session_id,
-            "Candidate.Updated",
-            candidate.wire(),
-        )
-        if isinstance(cmd, m.DismissCommand):
-            return candidate, []
-        ask = m.AskCommand(
-            type="Question.Ask",
-            command_id=cmd.command_id,
-            session_id=cmd.session_id,
-            payload=m.AskPayload(
-                text=candidate.text,
-                parent_question_id=candidate.parent_question_id,
-                segment_ids=candidate.segment_ids,
-                one_shot_instruction=cmd.payload.one_shot_instruction,
-            ),
-        )
-        return scheduler.submit(
-            db,
-            self.epoch,
-            ask,
-            source="candidate",
-            kind=None
-            if confirm and cmd.payload.edited_text and candidate.kind == "intro"
-            else candidate.kind,
-            package_prompt=self._package_prompt(cmd.session_id),
-        )
-
     def execute(
         self, cmd: m.Command, *, drained: bool = False
     ) -> m.CommandReceipt:
         """业务、事件和回执共同提交或回滚；设备副作用只执行一次。"""
         digest = self._digest(cmd)
-        epoch = self.epoch
-        stops: list[str] = []
-        reset_detection = reset_translation = False
-        stop_tracks: list[m.TrackSource] = []
-        start_track: m.TrackState | None = None
         with self.store.transaction() as db:
             prior = self._prior(cmd, digest)
             if prior:
                 return prior
-
-            if isinstance(cmd, m.SetupCommand):
-                receipt = self._setup(cmd)
-            else:
-                sid = cmd.session_id
+            if isinstance(cmd, m.SessionCommand):
                 self._validate_session(cmd, drained)
-                result: (
-                    m.SessionInfo
-                    | m.TaskInfo
-                    | m.TrackState
-                    | m.TranscriptSegment
-                    | m.TranslationState
-                    | m.ModePayload
-                    | m.QuestionCandidate
-                )
-                if isinstance(cmd, m.StopCommand):
-                    emergency = cmd.type == "Session.EmergencyStop"
-                    if emergency:
-                        # 在新代次提交紧停，只有成功提交后才切换内存中的代次。
-                        epoch = uuid4().hex
-                    stop_tracks = list(self.tracks.active)
-                    for source in stop_tracks:
-                        self.tracks.plan_stop(sid, source, epoch)
-                    stops = scheduler.stop_running(db, epoch, sid)
-                    db.execute(
-                        "UPDATE sessions SET status=?, ended_at=?,translation_enabled=0 WHERE session_id=?",
-                        ("stopped" if emergency else "ended", now(), sid),
-                    )
-                    kind = (
-                        "Session.EmergencyStopped"
-                        if emergency
-                        else "Session.Ended"
-                    )
-                    append_event(db, epoch, sid, kind, {})
-                    result = self.store.info(sid)
-                elif isinstance(cmd, m.ModeCommand):
-                    reset_detection = (
-                        self.store.info(sid).trigger_mode
-                        != cmd.payload.trigger_mode
-                    )
-                    db.execute(
-                        "UPDATE sessions SET trigger_mode=? WHERE session_id=?",
-                        (cmd.payload.trigger_mode, sid),
-                    )
-                    result = cmd.payload
-                    append_event(
-                        db, epoch, sid, "Session.ModeChanged", result.wire()
-                    )
-                elif isinstance(cmd, m.TranslationCommand):
-                    previous = self.store.translation(sid)
-                    db.execute(
-                        "UPDATE sessions SET translation_enabled=?,"
-                        "translation_lang=coalesce(?,translation_lang) WHERE session_id=?",
-                        (cmd.payload.enabled, cmd.payload.target_language, sid),
-                    )
-                    result = self.store.translation(sid)
-                    reset_translation = previous != result
-                    append_event(
-                        db,
-                        epoch,
-                        sid,
-                        "Translation.StateChanged",
-                        result.wire(),
-                    )
-                elif isinstance(cmd, (m.ConfirmCommand, m.DismissCommand)):
-                    result, stops = self._candidate_command(cmd)
-                elif isinstance(cmd, m.CorrectCommand):
-                    result = self.store.correct(epoch, cmd)
-                elif isinstance(
-                    cmd,
-                    (
-                        m.TrackStartCommand,
-                        m.TrackStopCommand,
-                        m.TranscriptionCommand,
-                    ),
-                ):
-                    if isinstance(cmd, m.TrackStopCommand) or (
-                        isinstance(cmd, m.TranscriptionCommand)
-                        and not cmd.payload.enabled
-                    ):
-                        stop_tracks = [cmd.payload.source]
-                        lost = (
-                            isinstance(cmd, m.TrackStopCommand)
-                            and cmd.payload.reason == "device_lost"
-                        )
-                        result = self.tracks.plan_stop(
-                            sid,
-                            cmd.payload.source,
-                            epoch,
-                            "音频设备已断开" if lost else None,
-                        )
-                    else:
-                        if self._ending:
-                            raise m.CommandError(
-                                m.ErrorCode.CONFLICT, "会话正在结束"
-                            )
-                        start_track = self.tracks.plan_start(sid, cmd.payload)
-                        result = start_track
-                elif isinstance(cmd, m.CancelCommand):
-                    current = scheduler.lookup(db, sid, cmd.payload.task_id)
-                    result = scheduler.finish(
-                        db, epoch, sid, current, m.TerminalStatus.CANCELLED
-                    )
-                    stops = [current.task_id]
-                else:
-                    result, stops = scheduler.submit(
-                        db, epoch, cmd, package_prompt=self._package_prompt(sid)
-                    )
-                receipt = m.CommandReceipt(
-                    command_id=cmd.command_id,
-                    session_id=sid,
-                    result=result,
-                    committed_seq=self.store.info(sid).committed_seq,
-                )
+            result, effects = HANDLERS[type(cmd)](self._context(), cmd)
+            sid = cmd.session_id if isinstance(cmd, m.SessionCommand) else (
+                result.session_id if isinstance(result, m.Snapshot) else None
+            )
+            receipt = m.CommandReceipt(
+                command_id=cmd.command_id, session_id=sid, result=result,
+                committed_seq=self.store.info(sid).committed_seq if sid else None,
+            )
             db.execute(
                 "INSERT INTO command_receipts VALUES (?, ?, ?)",
                 (
@@ -586,53 +285,43 @@ class SessionCoordinator:
                     receipt.model_dump_json(by_alias=True),
                 ),
             )
-
-        self.epoch = epoch
-        if cmd.type == "Session.Start":
-            self.tracks.begin_session()
-        if isinstance(cmd, m.StopCommand) or cmd.type == "Session.Start":
-            reset_translation = True
-            self.detector.reset()
-        elif reset_detection:
-            self.detector.abort_pending()
-        if reset_translation:
-            self.translator.cancel()
-        for source in stop_tracks:
-            self.tracks.abort(source)
-        if start_track:
-            mock = (
-                isinstance(cmd, m.TrackStartCommand) and cmd.payload.mock_mode
-            )
-            self.tracks.start(sid, start_track, mock)
-        self.scheduler.cancel(stops)
-        if isinstance(
-            cmd, (m.AskCommand, m.EditCommand, m.RetryCommand, m.ConfirmCommand)
-        ):
-            self.detector.protect_manual()
-            task = receipt.result
-            assert isinstance(task, m.TaskInfo)
-            # 保持历史摘要算法不变，只在首次受理后的调度分支检查字段是否显式传入。
-            if (
-                not isinstance(cmd, m.ConfirmCommand)
-                and scheduler.request_mode(cmd.payload) != "generate"
-            ):
-                if cmd.payload.mock is not None:
-                    self.scheduler.start(
-                        task,
-                        cmd.payload.mock,
-                        lambda binding, delta: self.publish(
-                            epoch, cmd.session_id, binding, delta
-                        ),
-                    )
-            else:
-                self.scheduler.schedule(
-                    task,
-                    self.answers.generate(
-                        epoch, cmd.session_id, task, self.llm
-                    ),
-                )
-        self._notify()
+        self._apply(sid, effects)
         return receipt
+
+    def _apply(self, sid: str | None, plan: PostCommit) -> None:
+        """先切代和关闭旧入口，再启停设备，最后回收旧任务并启动新流。"""
+        if plan.new_epoch:
+            self.epoch = plan.new_epoch
+        if plan.reset_detection == "reset":
+            self.detector.reset()
+        elif plan.reset_detection == "abort_pending":
+            self.detector.abort_pending()
+        if plan.reset_translation:
+            self.translator.cancel()
+        if plan.begin_session:
+            self.tracks.begin_session()
+        for source in plan.stop_tracks:
+            self.tracks.abort(source)
+        if plan.start_track:
+            assert sid
+            self.tracks.start(sid, plan.start_track, plan.track_mock)
+        for tid in plan.cancel_tasks:
+            self.live.discard(tid)
+        self.scheduler.cancel(plan.cancel_tasks)
+        if plan.protect_manual:
+            self.detector.protect_manual()
+        if task := plan.register:
+            assert sid
+            epoch = self.epoch
+            self.live.start(sid, task)
+            if plan.start_mock:
+                self.scheduler.start(
+                    task, plan.start_mock,
+                    lambda binding, delta: self.publish(epoch, sid, binding, delta),
+                )
+            elif plan.schedule_generation:
+                self.scheduler.schedule(task, self.answers.generate(epoch, sid, task))
+        self._notify()
 
     def publish(
         self,
@@ -644,60 +333,13 @@ class SessionCoordinator:
         """先按服务代次隔离，再在事务内按任务坐标和终态隔离。"""
         if epoch != self.epoch:
             return False
-        with self.store.transaction() as db:
-            accepted = scheduler.accept_frame(
-                db, epoch, session_id, binding, delta
-            )
+        accepted = scheduler.accept_frame(self.live, epoch, session_id, binding, delta)
         if accepted:
             self._notify()
         return accepted
 
-    async def events(
+    def events(
         self, sid: str, cursor: int, epoch: str
     ) -> AsyncIterator[m.EventEnvelope]:
-        """回放和实时订阅共用同一游标，先保存唤醒句柄再检查是否有新提交。"""
-        serial = self.tracks.serial
-        while True:
-            wake = self._changed
-            batch = (
-                self.store.replay(sid, cursor, epoch)
-                if epoch == self.epoch
-                else None
-            )
-            if batch is None:
-                yield m.EventEnvelope(
-                    m.SnapshotNotice(
-                        service_epoch=self.epoch,
-                        event_id=uuid4().hex,
-                        session_id=sid,
-                        occurred_at=now(),
-                        type="Snapshot.Required",
-                        payload=m.SnapshotRequired(
-                            reason="epochChanged"
-                            if epoch != self.epoch
-                            else "gap"
-                        ),
-                    )
-                )
-                return
-            if not batch:
-                # 持久事件先追平。每次只取一个仍有效的最近值，避免慢端在定稿后
-                # 再发出此前排队的临时句，也不为各订阅者保留无限队列。
-                pending = min(
-                    (
-                        (seq, event)
-                        for seq, event in self.tracks.latest.values()
-                        if seq > serial and event.root.session_id == sid
-                    ),
-                    default=None,
-                )
-                if pending:
-                    serial, event = pending
-                    yield event
-                    continue
-                await wake.wait()
-            for event in batch:
-                if epoch != self.epoch:
-                    break
-                yield event
-                cursor += 1
+        """在握手前捕获起点；已在回放范围内的任务由创建事件重置起点。"""
+        return subscribe(self, sid, cursor, epoch, self.live.positions(sid))

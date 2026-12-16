@@ -221,6 +221,25 @@ INSERT INTO prompt_settings(id) VALUES(1);
 """
 
 
+_MIGRATE_V4 = """
+BEGIN IMMEDIATE;
+CREATE TABLE session_grants(
+    session_id TEXT NOT NULL REFERENCES sessions,
+    capability TEXT NOT NULL CHECK(capability IN ('vision_cloud','semantic_judge_cloud')),
+    grant_version INTEGER NOT NULL, service_epoch TEXT NOT NULL,
+    granted_at TEXT NOT NULL, revoked_at TEXT,
+    PRIMARY KEY(session_id, capability, grant_version)
+);
+ALTER TABLE answer_tasks ADD COLUMN outbound_stage TEXT NOT NULL DEFAULT 'none'
+    CHECK(outbound_stage IN ('none','queued','sending','streaming','done'));
+UPDATE answer_tasks SET outbound_stage='done' WHERE status!='running';
+UPDATE command_receipts SET receipt=json_set(receipt,'$.result.grants',json('[]'))
+    WHERE json_type(receipt,'$.result.questions')='array';
+INSERT INTO schema_migrations(version) VALUES (4);
+COMMIT;
+"""
+
+
 def now() -> str:
     """事件和会话统一使用带时区的 UTC 时间。"""
     return datetime.now(UTC).isoformat()
@@ -362,9 +381,8 @@ class SQLiteWriter:
                 self.db.execute(
                     "INSERT INTO schema_migrations(version) VALUES (3)"
                 )
-        elif version != m.SCHEMA_VERSION:
-            raise RuntimeError("不支持的数据库版本")
-        else:
+            version = 3
+        if version in (3, 4):
             # M3.1 保持 v3 版本号。旧 v3 不会走 v2 脚本，因此按实际列补丁升级。
             # DDL、视图和旧回执同事务提交，不能改变摘要，也不能以当前快照替换旧回执。
             columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
@@ -383,6 +401,42 @@ class SQLiteWriter:
                     "WHERE json_type(receipt,'$.result.questionCount') IS NOT NULL "
                     "AND json_type(receipt,'$.result.useAllDocuments') IS NULL"
                 )
+
+            if version == 3:
+                self.db.executescript(_MIGRATE_V4)
+        elif version != m.SCHEMA_VERSION:
+            raise RuntimeError("不支持的数据库版本")
+
+    def set_grant(self, sid: str, payload: m.GrantPayload, epoch: str) -> m.GrantResult:
+        """撤销保留最后版本，重新授权递增，旧的在途复核不能误用新授权。"""
+        cap = payload.capability
+        version = self.db.execute(
+            "SELECT coalesce(max(grant_version),0) FROM session_grants "
+            "WHERE session_id=? AND capability=?", (sid, cap)
+        ).fetchone()[0]
+        stamp = now()
+        self.db.execute(
+            "UPDATE session_grants SET revoked_at=? WHERE session_id=? "
+            "AND capability=? AND revoked_at IS NULL", (stamp, sid, cap)
+        )
+        if payload.enabled:
+            version += 1
+            self.db.execute(
+                "INSERT INTO session_grants VALUES(?,?,?,?,?,NULL)",
+                (sid, cap, version, epoch, stamp),
+            )
+        return m.GrantResult(capability=cap, grant_version=version, active=payload.enabled)
+
+    def grant_active(
+        self, sid: str, capability: m.GrantCapability, epoch: str
+    ) -> int | None:
+        """仅活动场次的本代次未撤销授权可通过外发复核。"""
+        return self.db.execute(
+            "SELECT max(grant_version) FROM session_grants JOIN sessions USING(session_id) "
+            "WHERE session_id=? AND capability=? AND service_epoch=? "
+            "AND revoked_at IS NULL AND status='active'",
+            (sid, capability, epoch),
+        ).fetchone()[0]
 
     @contextmanager
     def transaction(
@@ -415,11 +469,19 @@ class SQLiteWriter:
             "UPDATE sessions SET status='interrupted', ended_at=? WHERE status='active'",
             (now(),),
         )
-        for table_sql in (
-            "UPDATE answer_versions SET status='interrupted' WHERE status='running'",
-            "UPDATE answer_tasks SET status='interrupted' WHERE status='running'",
-        ):
-            self.db.execute(table_sql)
+        # 必须在封存阶段前读取外发意图，不能把不确定的消费说成未发出。
+        self.db.execute(
+            "UPDATE answer_versions SET status='interrupted', error_message=CASE "
+            "WHEN answer_version_id IN (SELECT answer_version_id FROM answer_tasks "
+            "WHERE outbound_stage IN ('sending','streaming')) THEN ? ELSE ? END "
+            "WHERE status='running'",
+            ("外发结果未知，可能已产生费用", "服务重启，请求未发出"),
+        )
+        self.db.execute(
+            "UPDATE answer_tasks SET status='interrupted', outbound_stage="
+            "CASE WHEN outbound_stage='none' THEN 'none' ELSE 'done' END "
+            "WHERE status='running'"
+        )
         for row in affected:
             append_event(self.db, epoch, row[0], "Session.Interrupted", {})
 
@@ -574,6 +636,11 @@ class SQLiteWriter:
             **info.model_dump(),
             service_epoch=epoch,
             questions=questions,
+            grants=[
+                m.GrantResult(capability=cap, grant_version=version, active=True)
+                for cap in ("vision_cloud", "semantic_judge_cloud")
+                if (version := self.grant_active(session_id, cap, epoch)) is not None
+            ],
             tracks=[self.track(session_id, src) for src in ("system", "mic")],
             segments=[segment_info(row) for row in segments],
             translation=self.translation(session_id),
@@ -763,7 +830,12 @@ class SQLiteWriter:
                     for item in data["payload"]["evidencePreview"]
                     if item["versionId"] in allowed
                 ]
-            batch.append(m.EventEnvelope.model_validate(data))
+            if data["type"] == "Answer.Delta":
+                # 仅回放允许持久增量；保留历史游标，避免后续事件被误判为断号。
+                data["payload"].setdefault("fromSeq", data["payload"]["deltaSeq"])
+                batch.append(m.EventEnvelope(m.LegacyDeltaEvent.model_validate(data)))
+            else:
+                batch.append(m.EventEnvelope.model_validate(data))
         if len(batch) < 128 and cursor != head:
             return None
         return batch

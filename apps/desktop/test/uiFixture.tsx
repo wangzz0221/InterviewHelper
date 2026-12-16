@@ -11,7 +11,7 @@ import {App} from '../src/renderer/App';
 import {configuredAsr} from './audioFixtures';
 
 const runtime: RuntimeInfo = {
-  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 3,
+  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 4,
   protocolVersion: '1.0', capabilities: ['mockStream'],
 };
 
@@ -31,19 +31,20 @@ export function snapshot(questions: Question[] = []): Snapshot {
   return {
     sessionId: 'live', scenario: 'general', status: 'active', startedAt: new Date().toISOString(),
     committedSeq: 1, serviceEpoch: runtime.serviceEpoch, questions, questionCount: questions.length,
-    triggerMode: 'auto', candidates: [], translations: {},
+    triggerMode: 'auto', candidates: [], grants: [], translations: {},
     translation: {enabled: false, targetLanguage: 'zh-CN', source: 'system'},
     tracks: [], segments: [],
   };
 }
 
-export function delta(s: Snapshot, value: string): Extract<StreamUpdate, {kind: 'delta'}> {
+/** v3 回放夹具保留持久游标和缺省 fromSeq，用于验证旧库兼容性。 */
+export function delta(s: Snapshot, value: string) {
   const answer = s.questions[0].versions[0].answers[0];
   return {kind: 'delta', event: {
-    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 3,
+    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 4,
     sessionId: s.sessionId, occurredAt: s.startedAt, committedSeq: s.committedSeq + 1,
     payload: {...answer, delta: value, deltaSeq: answer.deltaSeq + 1},
-  }};
+  }} satisfies Extract<StreamUpdate, {kind: 'delta'}>;
 }
 
 export function resize(width: number) {

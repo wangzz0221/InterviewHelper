@@ -2,7 +2,7 @@
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {app, BrowserWindow, globalShortcut, Menu, nativeImage, safeStorage, screen, Tray} from 'electron';
-import {CredentialStore, SealedFile} from './credentials';
+import {CredentialVault} from './credentialVault';
 import {CoreSupervisor} from './coreSupervisor';
 import {HotkeyManager} from './hotkeyManager';
 import {registerIpc, SessionRoute} from './ipc';
@@ -37,11 +37,10 @@ function run(): void {
     },
   });
   const contents = win.webContents;
-  const vault = new CredentialStore(join(app.getPath('userData'), 'asr.bin'), safeStorage);
+  const vault = new CredentialVault(app.getPath('userData'), safeStorage);
   const core = new CoreSupervisor(value => {
     if (!contents.isDestroyed()) contents.send('core:health', value);
-  }, vault, new SealedFile(join(app.getPath('userData'), 'llm.bin'), safeStorage),
-      new SealedFile(join(app.getPath('userData'), 'embedding.bin'), safeStorage));
+  }, vault);
   const route = new SessionRoute(core);
   const manager = new WindowManager(win, screen, state => {
     if (!contents.isDestroyed()) contents.send('window:changed', state);

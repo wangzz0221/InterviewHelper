@@ -2,7 +2,7 @@
 import type {
   AsrProviderStatus, AudioDevice, CommandEnvelope, CommandReceipt, CommandType, EventEnvelope, RuntimeInfo,
   SessionInfo, Snapshot, Citation, DocKind, DocumentChunk, DocumentSummary, EmbeddingProviderStatus,
-  InterviewPackage, LlmPreset, LlmProviderStatus, ModelDownloadStatus, PromptLayers,
+  InterviewPackage, LegacyDeltaEvent, LlmPreset, LlmProviderStatus, ModelDownloadStatus, PromptLayers,
 } from '@shida/contracts';
 
 export type Layout = 'normal'|'workbench'|'compact'|'collapsed';
@@ -46,7 +46,7 @@ export type StreamUpdate =
     {kind: 'interview'; event: InterviewEvent} |
     {kind: 'snapshot'; snapshot: Snapshot} |
     {kind: 'audio'; event: AudioEvent} |
-    {kind: 'delta'; event: Extract<EventEnvelope, {type: 'Answer.Delta'}>} |
+    {kind: 'delta'; event: Extract<EventEnvelope, {type: 'Answer.Delta'}>|LegacyDeltaEvent} |
     {kind: 'connection'; connected: boolean};
 export type BusinessType = Exclude<CommandType, 'Session.EmergencyStop'>;
 /** 只接收用户新输入的密钥；本机目录不能作为渲染器输入。 */

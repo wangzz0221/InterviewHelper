@@ -5,6 +5,7 @@ import type {AudioEvent, StreamUpdate} from '../bridge';
 /** 临时句仅属于本次显示，不混入快照定稿或问题历史。 */
 export interface ViewSnapshot extends Snapshot {
   partials?: TranscriptSegment[];
+  needsSnapshot?: boolean;
 }
 
 export function segmentKey(segment: TranscriptSegment): string {
@@ -89,9 +90,11 @@ export function project(current: ViewSnapshot, update: StreamUpdate): ViewSnapsh
   if (event.schemaVersion !== SCHEMA_VERSION || event.sessionId !== current.sessionId ||
       event.serviceEpoch !== current.serviceEpoch || current.status !== 'active') return current;
   if (event.type === 'Transcript.Partial' || event.type === 'Track.Level') return projectAudio(current, event);
-  if (event.committedSeq !== current.committedSeq + 1) return current;
+  if (event.committedSeq !== undefined && event.committedSeq !== current.committedSeq + 1) {
+    return current;
+  }
   // 只有当前会话的连续提交能推进游标。迟到的翻译不入视图，也不能卡住后续正文。
-  const next = {...current, committedSeq: event.committedSeq};
+  const next = event.committedSeq === undefined ? current : {...current, committedSeq: event.committedSeq};
   switch (event.type) {
     case 'Session.ModeChanged':
       return {...next, triggerMode: event.payload.triggerMode};
@@ -121,6 +124,10 @@ export function project(current: ViewSnapshot, update: StreamUpdate): ViewSnapsh
   }
   if (event.type !== 'Answer.Delta') return projectAudio(current, event);
   const frame = event.payload;
+  // v3 持久片没有起始序号，每个事件只包含一个片段。
+  const from = frame.fromSeq ?? (event.committedSeq === undefined ? NaN : frame.deltaSeq);
+  let gap = false;
+  let appended = false;
   const questions = current.questions.map(question => {
     if (question.questionId !== frame.questionId) return question;
     const versions = question.versions.map(version => {
@@ -128,12 +135,19 @@ export function project(current: ViewSnapshot, update: StreamUpdate): ViewSnapsh
           version.questionVersionId !== frame.questionVersionId) return version;
       const answers = version.answers.map(answer => {
         if (answer.answerVersionId !== frame.answerVersionId || answer.taskId !== frame.taskId ||
-            answer.status !== 'running' || frame.deltaSeq !== answer.deltaSeq + 1) return answer;
+            answer.status !== 'running' || frame.deltaSeq <= answer.deltaSeq) return answer;
+        if (!Number.isSafeInteger(frame.deltaSeq) || from !== answer.deltaSeq + 1 ||
+            from > frame.deltaSeq || typeof frame.delta !== 'string') {
+          gap = true;
+          return answer;
+        }
+        appended = true;
         return {...answer, sourceText: answer.sourceText + frame.delta, deltaSeq: frame.deltaSeq};
       });
       return {...version, answers};
     });
     return {...question, versions};
   });
-  return {...current, questions, committedSeq: event.committedSeq};
+  if (gap) return {...next, needsSnapshot: true};
+  return appended ? {...next, questions} : next;
 }

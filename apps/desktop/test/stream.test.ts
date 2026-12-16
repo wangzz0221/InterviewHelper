@@ -8,7 +8,7 @@ import {audio, header, partial, running, segment} from './audioFixtures';
 
 function initial(): ViewSnapshot {
   return {sessionId: 'live', serviceEpoch: 'epoch', status: 'active', scenario: 'general',
-    triggerMode: 'auto', candidates: [], translations: {},
+    triggerMode: 'auto', candidates: [], grants: [], translations: {},
     translation: {enabled: false, targetLanguage: 'zh-CN', source: 'system'},
     startedAt: '', committedSeq: 1, questionCount: 0, questions: [], segments: [],
     tracks: [running('system'), running('mic')]};

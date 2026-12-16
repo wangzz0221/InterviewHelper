@@ -194,6 +194,17 @@ class OpenAiCompatibleStreamAdapter:
             candidate._validate_public_fields()
         return candidate
 
+    def for_translation(self) -> "OpenAiCompatibleStreamAdapter":
+        """只从当前回答端点派生独立客户端，不经过可展示的脱敏状态。"""
+        return OpenAiCompatibleStreamAdapter(
+            LlmConfig(
+                preset=self.preset, base_url=self.base_url,
+                model=self.translation_model or self.model, api_key=self._key,
+            ),
+            transport=self.transport,
+            timeouts=Timeouts(first=8, total=20),
+        )
+
     async def _request(
         self, messages: Messages, model: str, max_tokens: int | None
     ) -> AsyncGenerator[str, None]:

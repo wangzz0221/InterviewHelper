@@ -8,6 +8,7 @@ from shida_core.providers.openai_llm import (
     GenerationError,
     OpenAiCompatibleStreamAdapter,
 )
+from shida_core.providers.registry import Capability, ProviderRegistry
 from shida_core.storage.db import SQLiteWriter, append_event
 
 
@@ -17,6 +18,7 @@ class TranslationWorker:
     def __init__(
         self,
         store: SQLiteWriter,
+        providers: ProviderRegistry,
         epoch: Callable[[], str],
         notify: Callable[[], None],
     ) -> None:
@@ -26,7 +28,7 @@ class TranslationWorker:
         self.notify = notify
         self._generation = 0
         self._jobs: set[asyncio.Task[None]] = set()
-        self._slots = asyncio.Semaphore(2)
+        self.providers = providers
 
     def cancel(self) -> None:
         """先撤销提交资格再取消网络，避免忽略取消信号的传输层写入旧译文。"""
@@ -40,9 +42,10 @@ class TranslationWorker:
         await asyncio.gather(*self._jobs, return_exceptions=True)
 
     def submit(
-        self, segment: m.TranscriptSegment, llm: OpenAiCompatibleStreamAdapter
+        self, segment: m.TranscriptSegment
     ) -> None:
         """在定稿时而不是排队结束时捕获开关、目标语言、服务与代次。"""
+        llm = self.providers.model(Capability.TRANSLATE)
         if (
             segment.source != "system"
             or not segment.is_final
@@ -68,7 +71,7 @@ class TranslationWorker:
         """网络阶段不持有事务；失败、取消、关后重开或人工修订均不广播旧译文。"""
         sid = segment.session_id
         try:
-            async with self._slots:
+            async with self.providers.translating():
                 if generation != self._generation:
                     return
                 text = await llm.complete(

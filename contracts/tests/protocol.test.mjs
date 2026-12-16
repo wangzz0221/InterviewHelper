@@ -11,12 +11,12 @@ const protocol = JSON.parse(
 test('运行时协议版本和数据版本一致', () => {
   assert.equal(contracts.PROTOCOL_VERSION, protocol.protocolVersion);
   assert.equal(contracts.SCHEMA_VERSION, protocol.schemaVersion);
-  assert.equal(protocol.schemaVersion, 3);
+  assert.equal(protocol.schemaVersion, 4);
 });
 
 test('M3 四类命令、持久事件及快照字段完整，配置不暴露凭据', () => {
   const defs = protocol.$defs;
-  for (const type of ['Session.SetMode', 'Question.Confirm', 'Question.Dismiss',
+  for (const type of ['Session.SetGrant', 'Session.SetMode', 'Question.Confirm', 'Question.Dismiss',
     'Translation.SetEnabled']) {
     assert.ok(defs.CommandEnvelope.discriminator.mapping[type]);
   }
@@ -24,11 +24,15 @@ test('M3 四类命令、持久事件及快照字段完整，配置不暴露凭�
     'Transcript.Translated']) {
     const name = defs.EventEnvelope.discriminator.mapping[type].split('/').pop();
     assert.ok(defs[name].required.includes('committedSeq'));
-    assert.equal(defs[name].properties.schemaVersion.const, 3);
+    assert.equal(defs[name].properties.schemaVersion.const, 4);
   }
-  for (const field of ['translation', 'translations', 'candidates', 'triggerMode']) {
+  for (const field of ['grants', 'translation', 'translations', 'candidates', 'triggerMode']) {
     assert.ok(defs.Snapshot.required.includes(field));
   }
+  assert.equal('committedSeq' in defs.DeltaEvent.properties, false);
+  assert.ok(defs.DeltaPayload.required.includes('fromSeq'));
+  assert.ok(defs.LegacyDeltaEvent.required.includes('committedSeq'));
+  assert.equal('outboundStage' in defs.TaskInfo.properties, false);
   assert.equal(defs.AsrProviderStatus.properties.silenceDurationMs.default, 800);
   for (const name of ['SessionConfig', 'SessionInfo', 'Snapshot']) {
     assert.equal(defs[name].properties.useAllDocuments.default, false);

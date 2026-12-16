@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from array import array
+from collections.abc import Callable
 from dataclasses import replace
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ class VectorIndex:
         self, store: SQLiteWriter, local: EmbeddingAdapter | None = None
     ) -> None:
         self.store = store
+        self.invalidate: Callable[[], None] = lambda: None
         self.local = local or LocalOnnxBgeEmbedding()
         self.adapter = self.local
         self.cloud: CloudOpenAiEmbedding | None = None
@@ -61,6 +63,7 @@ class VectorIndex:
             self.local = local
         self.cloud = cloud
         self.adapter = cloud or self.local
+        self.invalidate()
         if cloud and not cloud.fingerprint.dimension:
             # 不发探测请求。只从同一端点同一模型上次已完成的代读取维度，
             # 查询实际返回的维度仍须再次校验。
@@ -269,6 +272,7 @@ class VectorIndex:
                     (fp.dimension, generation),
                 )
             adapter.fingerprint = fp
+            self.invalidate()
             self.building = None
             self._building_versions.clear()
         except asyncio.CancelledError:

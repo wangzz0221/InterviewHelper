@@ -6,8 +6,8 @@ import {join, resolve} from 'node:path';
 import {WebSocketServer, type WebSocket} from 'ws';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {ASR_DEFAULTS, type AsrInput} from '../src/bridge';
-import {AsrCredentials, CredentialError, CredentialStore, SealedFile, safeMask} from '../src/main/credentials';
-import {validateDirectory} from '../src/main/modelCredentials';
+import {AsrCredentials, CredentialError, CredentialStore, CredentialVault, safeMask,
+  validateDirectory} from '../src/main/credentialVault';
 import {CoreSupervisor} from '../src/main/coreSupervisor';
 import {project, type ViewSnapshot} from '../src/renderer/stream';
 
@@ -77,10 +77,8 @@ it('先校验再加密，落盘无明文，返回值不透传多余字段，重�
 });
 
 it('三槽独立密封与换址校验，真实 Core 重启后恢复，落盘失败回滚，单槽损坏不拖累其他槽', async () => {
-  const {store, cipher} = fixture();
-  const llm = new SealedFile(join(dir, 'llm.bin'), cipher);
-  const embedding = new SealedFile(join(dir, 'embedding.bin'), cipher);
-  const core = new CoreSupervisor(() => {}, store, llm, embedding);
+  const {cipher} = fixture();
+  const core = new CoreSupervisor(() => {}, new CredentialVault(dir, cipher));
   const root = resolve('../../services/core');
   const generation = {preset: 'custom' as const, baseUrl: 'https://chat.invalid/v1', model: 'answer'};
   const vector = {mode: 'cloud' as const, baseUrl: 'https://vectors.invalid/v1', model: 'embedding'};
@@ -130,11 +128,55 @@ it('三槽独立密封与换址校验，真实 Core 重启后恢复，落盘失�
   }
 }, 60000);
 
+it('HARD-10 三份旧密文原样加载，视觉槽独立密封、拒绝串槽和掩码回写', async () => {
+  const {cipher} = fixture();
+  const vault = new CredentialVault(dir, cipher);
+  const core = new CoreSupervisor(() => {}, vault);
+  const root = resolve('../../services/core');
+  const model = {preset: 'custom' as const, baseUrl: 'https://chat.invalid/v1', model: 'legacy'};
+  const legacy = {
+    asr: {...ASR_DEFAULTS, apiKey: 'synthetic-asr-1111'},
+    llm: {slot: 'llm', config: {...model, apiKey: 'synthetic-chat-2222'}},
+    embedding: {slot: 'embedding', config: {mode: 'cloud', baseUrl: 'https://vec.invalid',
+      model: 'vector', apiKey: 'synthetic-vec-3333'}},
+  };
+  const originals = new Map<string, Buffer>();
+  for (const [name, config] of Object.entries(legacy)) {
+    const path = join(dir, name + '.bin');
+    const bytes = cipher.encryptString(JSON.stringify(config));
+    originals.set(path, bytes);
+    await writeFile(path, bytes);
+  }
+  try {
+    await core.start(root, dir);
+    const vision = {...model, baseUrl: 'https://vision.invalid/v1'};
+    const saved = await core.vision.save({...vision, apiKey: 'synthetic-vision-4444'});
+    expect(saved.maskedKey).toBe('••••••••4444');
+    await expect(core.vision.save({...vision, apiKey: saved.maskedKey})).rejects.toThrow('MODEL_INVALID');
+    await expect(core.vision.save(model)).rejects.toThrow('MODEL_KEY_REQUIRED');
+    await core.close();
+    await core.start(root, dir);
+    const states = await Promise.all([core.asr.status(), core.llm.status(),
+      core.embedding.status(), core.vision.status()]);
+    expect(states.map(s => s.maskedKey)).toEqual(['••••••••1111', '••••••••2222',
+      '••••••••3333', '••••••••4444']);
+    for (const [path, bytes] of originals) expect(await readFile(path)).toEqual(bytes);
+    const file = join(dir, 'vision.bin');
+    expect((await readFile(file)).includes('synthetic-vision')).toBe(false);
+    await writeFile(file, await readFile(join(dir, 'llm.bin')));
+    await core.vision.restore();
+    await expect(core.vision.status()).rejects.toThrow('MODEL_SYNC_FAILED');
+    expect((await core.llm.status()).maskedKey).toBe('••••••••2222');
+  } finally {
+    await core.close();
+  }
+}, 45000);
+
 it('目录不接收 UNC；真实 Core 验证受控文件、试搜、面试包版本冻结与提示词预览', async () => {
   expect(() => validateDirectory('//server/share')).toThrow('MODEL_INVALID');
   expect(() => validateDirectory('\\\\server\\share')).toThrow('MODEL_INVALID');
-  const {store, cipher} = fixture();
-  const core = new CoreSupervisor(() => {}, store, undefined, new SealedFile(join(dir, 'embedding.bin'), cipher));
+  const {cipher} = fixture();
+  const core = new CoreSupervisor(() => {}, new CredentialVault(dir, cipher));
   const api = core.management;
   try {
     await core.start(resolve('../../services/core'), dir);
@@ -233,8 +275,8 @@ it('恢复、清除串行执行，连接恢复时不重复写入已有内存配�
 });
 
 it('跨进程：Core 重启同步密钥，模拟双轨通过本机识别端投影临时句、定稿、修订和电平', async () => {
-  const {store} = fixture();
-  const core = new CoreSupervisor(() => {}, store);
+  const {cipher} = fixture();
+  const core = new CoreSupervisor(() => {}, new CredentialVault(dir, cipher));
   const server = new WebSocketServer({host: '127.0.0.1', port: 0});
   const peers: WebSocket[] = [];
   try {

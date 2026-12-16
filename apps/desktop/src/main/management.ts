@@ -2,8 +2,7 @@
 import {open} from 'node:fs/promises';
 import {basename, extname} from 'node:path';
 import type {ImportMeta, ManagementApi} from '../bridge';
-import {CredentialError} from './credentials';
-import {publicEmbedding} from './modelCredentials';
+import {CredentialError, publicEmbedding} from './credentialVault';
 
 type Request = <T>(path: string, body?: object, method?: string) => Promise<T>;
 type Resources = Omit<ManagementApi, 'openBgeModelPage'|'llmStatus'|'saveLlmConfig'|'clearLlmConfig'|

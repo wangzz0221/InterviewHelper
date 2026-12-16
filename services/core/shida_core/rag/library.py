@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from shida_core import models as m
+from shida_core.providers.registry import ProviderRegistry
 from shida_core.rag.chunker import Chunk, chunk_document
 from shida_core.rag.downloader import ModelDownloader
 from shida_core.rag.embeddings import EmbeddingAdapter, LocalOnnxBgeEmbedding
@@ -29,7 +30,8 @@ class Library:
         self.root = data_dir / "library"
         self.index = VectorIndex(store, local)
         self.downloader = ModelDownloader(self.index)
-        self.retriever = Retriever(self.index)
+        self.providers = ProviderRegistry(self.index)
+        self.retriever = Retriever(self.providers)
 
     def documents(
         self, document_id: str | None = None
@@ -179,6 +181,7 @@ class Library:
                     "AND chunk_id IN (SELECT chunk_id FROM chunks WHERE version_id=?)",
                     (doc.version_id,),
                 )
+        self.index.invalidate()
         return self.get(document_id)
 
     def revoke(self, document_id: str, *, delete: bool = False) -> None:
@@ -209,6 +212,7 @@ class Library:
                 db.execute(
                     "DELETE FROM chunks WHERE version_id=?", (doc.version_id,)
                 )
+        self.index.invalidate()
         if (
             delete
             and not db.execute(

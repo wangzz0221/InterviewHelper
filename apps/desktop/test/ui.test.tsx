@@ -491,6 +491,37 @@ it('UI-04 流式排版、修订、重答、取消精确绑定当前任务；组�
   }));
 });
 
+it('HARD-02 合并增量不推进游标，重叠或断号请求快照，旧库仍单片追加', async () => {
+  const s = snapshot([question(1)]);
+  const legacy = delta(s, '甲');
+  const old = project(s, legacy);
+  expect(old.committedSeq).toBe(2);
+  expect(old.questions[0].versions[0].answers[0].sourceText).toBe('甲');
+  const merged = (fromSeq: number, deltaSeq: number, text: string) => ({
+    kind: 'delta' as const,
+    event: {...legacy.event, committedSeq: undefined,
+      payload: {...legacy.event.payload, fromSeq, deltaSeq, delta: text}},
+  });
+  const first = merged(1, 2, '甲乙');
+  const next = project(s, first);
+  expect(next.committedSeq).toBe(1);
+  expect(project(next, first)).toBe(next);
+  expect(next.questions[0].versions[0].answers[0].sourceText).toBe('甲乙');
+  expect(project(next, merged(2, 3, '乙丙')).needsSnapshot).toBe(true);
+  const gap = merged(4, 4, '不应拼接');
+  expect(project(next, gap).questions).toBe(next.questions);
+  const {emit} = fixture(s);
+  await screen.findByLabelText('手动提问');
+  const recovered = snapshot([question(1, 1, 1, '缺口已恢复')]);
+  recovered.questions[0].versions[0].answers[0].deltaSeq = 4;
+  const read = vi.spyOn(window.shida, 'snapshot').mockResolvedValue(recovered);
+  emit(first);
+  emit(gap);
+  await screen.findByText('缺口已恢复');
+  expect(read).toHaveBeenCalledWith(s.sessionId);
+  expect(screen.queryByText(/不应拼接/)).toBeNull();
+});
+
 it('旧服务代次、错任务、重复、跳号和终态后的增量不得改写正文', () => {
   const s = snapshot([question(1)]);
   const update = delta(s, '追加');

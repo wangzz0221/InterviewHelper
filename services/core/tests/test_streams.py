@@ -132,12 +132,28 @@ def test_broadcast_and_reconnect(client: TestClient, sid: str) -> None:
                 "mock": {"delayMs": 0},
             },
         )
-        events = [a.receive_json() for _ in range(5)]
-        assert events == [b.receive_json() for _ in events]
-    assert [event["committedSeq"] for event in events] == [2, 3, 4, 5, 6]
-    assert events[-1]["type"] == "Answer.Finished"
-    assert [e["payload"]["deltaSeq"] for e in events] == [0, 1, 2, 3, 3]
-    for event in events:
+        def collect(ws) -> list[dict]:
+            """分片可合并，两端均须连续且在终包前拿齐正文。"""
+            items = [ws.receive_json()]
+            while items[-1]["type"] != "Answer.Finished":
+                items.append(ws.receive_json())
+            assert [e.get("committedSeq") for e in items] == [
+                2, *([None] * (len(items) - 2)), 3
+            ]
+            seq = 0
+            for item in items[1:-1]:
+                assert item["type"] == "Answer.Delta"
+                assert item["payload"]["fromSeq"] == seq + 1
+                seq = item["payload"]["deltaSeq"]
+            assert seq == items[-1]["payload"]["deltaSeq"] == 3
+            return items
+
+        events, other = collect(a), collect(b)
+        assert events[0] == other[0] and events[-1] == other[-1]
+        assert "".join(e["payload"]["delta"] for e in events[1:-1]) == "".join(
+            e["payload"]["delta"] for e in other[1:-1]
+        )
+    for event in events + other:
         for key in (
             "questionId",
             "questionRevision",
@@ -154,7 +170,7 @@ def test_broadcast_and_reconnect(client: TestClient, sid: str) -> None:
     cancel = send(client, "Answer.Cancel", sid, {"taskId": answer["taskId"]})
     assert (
         cancel["result"]["status"] == "completed"
-        and cancel["committedSeq"] == 6
+        and cancel["committedSeq"] == 3
     )
     send(client, "Question.Ask", sid, {"text": "新提交", "mock": None})
     with client.websocket_connect(
@@ -162,11 +178,12 @@ def test_broadcast_and_reconnect(client: TestClient, sid: str) -> None:
     ) as ws:
         next_event = ws.receive_json()
         assert (
-            next_event["committedSeq"] == 7
+            next_event["committedSeq"] == 4
             and next_event["type"] == "Question.Asked"
         )
-    with client.websocket_connect(url + "&afterSeq=3") as ws:
-        assert [ws.receive_json() for _ in range(3)] == events[2:]
+    with client.websocket_connect(url + "&afterSeq=2") as ws:
+        assert ws.receive_json() == events[-1]
+        assert ws.receive_json() == next_event
 
 
 @pytest.mark.parametrize("cursor", [0, 9])

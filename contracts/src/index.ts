@@ -1,6 +1,6 @@
 /** 拾答本地服务的线上类型。共享包不保存运行状态、密钥或网络连接。 */
 export const PROTOCOL_VERSION = '1.0';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export type TriggerMode = 'auto' | 'semi' | 'manual';
 export type QuestionKind = 'intro' | 'project' | 'principle' | 'system_design' |
@@ -239,6 +239,7 @@ export enum ErrorCode {
   NOT_FOUND = 'NOT_FOUND',
   SESSION_NOT_ACTIVE = 'SESSION_NOT_ACTIVE',
   TASK_CANCELLED = 'TASK_CANCELLED',
+  PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }
 
@@ -309,7 +310,15 @@ export interface CancelPayload {
   taskId: string;
 }
 
+export type GrantCapability = 'vision_cloud' | 'semantic_judge_cloud';
+export interface GrantResult {
+  capability: GrantCapability;
+  grantVersion: number;
+  active: boolean;
+}
+
 export interface CommandPayloads {
+  'Session.SetGrant': {capability: GrantCapability; enabled: boolean};
   'Session.SetMode': {triggerMode: TriggerMode};
   'Question.Confirm': {candidateId: string; editedText?: string; oneShotInstruction?: string};
   'Question.Dismiss': {candidateId: string};
@@ -394,6 +403,7 @@ export interface SessionInfo {
 }
 
 export interface Snapshot extends SessionInfo {
+  grants: GrantResult[];
   tracks: TrackState[];
   segments: TranscriptSegment[];
   serviceEpoch: string;
@@ -410,6 +420,7 @@ export interface Preflight {
 }
 
 export interface CommandResults {
+  'Session.SetGrant': GrantResult;
   'Session.SetMode': {triggerMode: TriggerMode};
   'Question.Confirm': TaskInfo;
   'Question.Dismiss': QuestionCandidate;
@@ -444,14 +455,27 @@ export interface ErrorResponse {
   commandId?: string;
 }
 
-/** 断号提示不推进提交游标，必须用新快照替换本地状态再订阅。 */
-export type EventEnvelope = {
+interface EventHeader {
   schemaVersion: typeof SCHEMA_VERSION;
   serviceEpoch: string;
   eventId: string;
   sessionId: string;
   occurredAt: string;
-} & ({
+}
+
+/** 只有历史回放允许持久片。新生产者必须使用不含提交号的 EventEnvelope。 */
+export interface LegacyDeltaEvent extends EventHeader {
+  type: 'Answer.Delta';
+  committedSeq: number;
+  payload: TaskInfo & {delta: string; fromSeq?: number};
+}
+
+/** 断号提示不推进提交游标，必须用新快照替换本地状态再订阅。 */
+export type EventEnvelope = EventHeader & ({
+  type: 'Answer.Delta';
+  committedSeq?: never;
+  payload: TaskInfo & {delta: string; fromSeq: number};
+} | {
   type: 'Snapshot.Required';
   committedSeq?: never;
   payload: {reason: 'gap' | 'epochChanged'};
@@ -490,7 +514,4 @@ export type EventEnvelope = {
 } | {
   type: 'Question.Asked' | 'Question.Edited' | 'Answer.Retried' | 'Answer.Finished';
   payload: TaskInfo;
-} | {
-  type: 'Answer.Delta';
-  payload: TaskInfo & {delta: string};
 })));

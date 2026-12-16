@@ -1,20 +1,20 @@
 """先按授权范围召回，再做双路去重、五项融合和指标冲突标注。"""
 
+import asyncio
 import json
 import re
 import sqlite3
-from array import array
 from collections import Counter, defaultdict
 from decimal import Decimal
-from heapq import nlargest
-from math import fsum
+from dataclasses import dataclass
 
 import httpx
+import numpy as np
 
 from shida_core import models as m
 from shida_core.rag import fts
 from shida_core.rag.embeddings import normalize
-from shida_core.rag.index import VectorIndex
+from shida_core.providers.registry import ProviderRegistry
 
 _METRIC = re.compile(
     r"(准确率|正确率|召回率|recall(?:@\d+|@k)?|accuracy|qps|p99(?:延迟)?|延迟|时延|吞吐量)"
@@ -109,12 +109,76 @@ def _similar(row: sqlite3.Row, others: list[sqlite3.Row]) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _Matrix:
+    """仅缓存标识和向量，不保存片段正文或上一次请求的授权范围。"""
+
+    ids: list[str]
+    values: np.ndarray
+
+    @classmethod
+    def build(cls, rows: list[sqlite3.Row], dimension: int) -> "_Matrix":
+        """错误维度按零行保留，确保后续掩码与原始片段一一对应。"""
+        values = np.zeros((len(rows), dimension), dtype=np.float32)
+        ids = []
+        for i, (key, blob) in enumerate(rows):
+            ids.append(key)
+            if len(blob) == dimension * values.itemsize:
+                values[i] = np.frombuffer(blob, dtype=np.float32)
+        return cls(ids, values)
+
+    def top(self, allowed: set[str], vector: list[float]) -> list[tuple[str, float]]:
+        """先屏蔽未授权成员再稳定排序，同分保持原成员顺序。"""
+        mask = np.fromiter((key in allowed for key in self.ids), dtype=bool)
+        scores = np.clip(self.values @ np.asarray(vector, dtype=np.float32), 0, 1)
+        valid = np.flatnonzero(mask & (scores > 0))
+        top = valid[np.argsort(-scores[valid], kind="stable")[:24]]
+        return [(self.ids[i], float(scores[i])) for i in top]
+
+
 class Retriever:
     """只有明确指定的资料版本才能进入任一通道，空集合绝不退回全库。"""
 
-    def __init__(self, index: VectorIndex) -> None:
-        self.index = index
-        self.store = index.store
+    def __init__(self, providers: ProviderRegistry) -> None:
+        self.providers = providers
+        self.index = providers.index
+        self.store = self.index.store
+        self._cache: dict[tuple[str, str], _Matrix] = {}
+        self._revision = 0
+        self.index.invalidate = self.invalidate
+
+    def invalidate(self) -> None:
+        """代次和权限变化均清空缓存，旧线程返回后不能回填。"""
+        self._revision += 1
+        self._cache.clear()
+
+    async def _matrix(self, generation: str, mode: str, dimension: int) -> _Matrix:
+        """只在事件循环取 SQLite 数据，构造和乘法都交给线程池。"""
+        key = generation, mode
+        if key in self._cache:
+            return self._cache[key]
+        revision = self._revision
+        # 冷加载数千个 BLOB 时也不能长时间占用事件循环。按主键分页，
+        # 不跨 await 保留 SQLite 游标；撤权或切代后立即放弃旧批次。
+        rows = []
+        after = ""
+        while revision == self._revision:
+            batch = self.store.db.execute(
+                "SELECT chunk_id,vector_blob FROM index_members "
+                "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256",
+                (generation, after),
+            ).fetchall()
+            rows.extend(batch)
+            if len(batch) < 256:
+                break
+            after = batch[-1][0]
+            await asyncio.sleep(0)
+        if revision != self._revision:
+            return _Matrix.build([], dimension)
+        matrix = await asyncio.to_thread(_Matrix.build, rows, dimension)
+        if revision == self._revision and generation == self.index.active():
+            self._cache = {key: matrix}
+        return matrix
 
     async def search(
         self,
@@ -132,12 +196,12 @@ class Retriever:
             allowed.intersection_update(self.store.scope(package_version_id))
         if not allowed or not query.strip():
             return []
-        adapter = self.index.adapter
+        adapter = self.providers.embedding
         fp = adapter.fingerprint
         active = self.index.active()
         vector = []
         members = (
-            "SELECT i.chunk_id,i.vector_blob FROM index_members i JOIN chunks c USING(chunk_id) "
+            "SELECT i.chunk_id FROM index_members i JOIN chunks c USING(chunk_id) "
             + _SCOPE
             + " AND i.generation_id=? AND (?='local' OR d.cloud_consent=1)"
         )
@@ -163,27 +227,21 @@ class Retriever:
         if (
             vector
             and active == self.index.active()
-            and adapter is self.index.adapter
+            and adapter is self.providers.embedding
         ):
-
-            def similarity(blob: bytes) -> float:
-                """同代归一化向量点积即余弦，负值不得成为正证据。"""
-                values = array("f", blob)
-                if len(values) != fp.dimension:
-                    return 0.0
-                return max(
-                    0.0, min(1.0, fsum(x * y for x, y in zip(vector, values)))
-                )
-
-            scored = (
-                (key, similarity(blob))
-                for key, blob in db.execute(members, (scope, active, fp.mode))
-            )
-            semantic = _rank(
-                nlargest(
-                    24, (r for r in scored if r[1] > 0), key=lambda r: r[1]
-                )
-            )
+            revision = self._revision
+            permitted = {
+                row[0] for row in db.execute(members, (scope, active, fp.mode))
+            }
+            matrix = await self._matrix(active, fp.mode, fp.dimension)
+            scored = await asyncio.to_thread(matrix.top, permitted, vector)
+            # 线程运行期间可能切代、撤权，包解绑不触发索引重建，须再次收窄范围。
+            if package_version_id is not None:
+                allowed.intersection_update(self.store.scope(package_version_id))
+                scope = json.dumps(sorted(allowed))
+            if (revision == self._revision and active == self.index.active()
+                    and adapter is self.providers.embedding):
+                semantic = _rank(scored)
         terms = fts.keywords(query)
         lexical = {}
         if terms:
