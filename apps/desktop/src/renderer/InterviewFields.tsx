@@ -1,6 +1,7 @@
 /** 工作台、试搜和准备页共用业务名称，避免将“配置了模型”误报成“已有向量命中”。 */
 import type {Answer, Citation, DocKind, EmbeddingProviderStatus, TriggerMode} from '@shida/contracts';
 import {useState} from 'react';
+import {StealthSelect} from './StealthSelect';
 
 export const kinds: Record<DocKind, string> = {
   resume: '简历', project: '项目资料', jd: '岗位描述', knowledge: '公共知识', qa: '参考问答',
@@ -12,10 +13,9 @@ const channels = {fts: '全文', vector: '向量', hybrid: '混合'};
 export function ModeSelect({value, change, disabled, label = '问答触发模式'}: {
   value: TriggerMode; change: (value: TriggerMode) => void; disabled?: boolean; label?: string;
 }) {
-  return <select aria-label={label} disabled={disabled} value={value}
-      onChange={event => change(event.target.value as TriggerMode)}>
-    {Object.entries(modes).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-  </select>;
+  return <StealthSelect aria-label={label} disabled={disabled} value={value}
+      onChange={next => change(next as TriggerMode)}
+      options={Object.entries(modes).map(([id, title]) => ({value: id, label: title}))}/>;
 }
 
 /** 生效模式取自活跃代，不根据用户尚未保存的配置推测。 */
@@ -31,12 +31,14 @@ export function retrieval(status?: EmbeddingProviderStatus): string {
 export function Evidence({items}: {items: Citation[]}) {
   return <div className="evidence">{items.map((item, i) =>
     <article key={item.chunkId}>
-      <strong>[{item.citationIndex || i + 1}] {item.documentTitle}</strong>
-      <small> {kinds[item.docKind]} · {channels[item.channel]} · 得分 {item.score.toFixed(3)}
-        {item.titlePath && ' · ' + item.titlePath}{item.pageNumber && ' · 第 ' + item.pageNumber + ' 页'}</small>
-      {item.revoked && <p className="danger">该资料已撤销</p>}
-      <p>{item.snippet}</p>
-      {item.conflictNote && <p className="warning">指标冲突：{item.conflictNote}</p>}
+      <strong>[{item.citationIndex || i + 1}] {item.revoked ? '已撤销资料' : item.documentTitle}</strong>
+      {item.revoked ? <p className="danger">该资料已撤销</p> : <>
+        <small> {kinds[item.docKind]} · {item.score === 0 ? '相邻原文' :
+          channels[item.channel] + ' · 得分 ' + item.score.toFixed(3)}
+          {item.titlePath && ' · ' + item.titlePath}{item.pageNumber && ' · 第 ' + item.pageNumber + ' 页'}</small>
+        <p>{item.snippet}</p>
+        {item.conflictNote && <p className="warning">指标冲突：{item.conflictNote}</p>}
+      </>}
     </article>)}</div>;
 }
 

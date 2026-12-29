@@ -22,6 +22,8 @@ def schema() -> dict:
         m.AudioDevices,
         m.AsrProviderStatus,
         m.DocumentSummary,
+        m.StructureJob,
+        m.ReadingView,
         m.DocumentChunk,
         m.EmbeddingProviderStatus,
         m.ModelDownloadStatus,

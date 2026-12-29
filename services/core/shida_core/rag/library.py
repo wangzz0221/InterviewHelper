@@ -7,10 +7,11 @@ from uuid import uuid4
 
 from shida_core import models as m
 from shida_core.providers.registry import ProviderRegistry
-from shida_core.rag.chunker import Chunk, chunk_document
+from shida_core.rag import materials
+from shida_core.rag.organizer import Organizer
+from shida_core.rag.structure import local_view
 from shida_core.rag.downloader import ModelDownloader
 from shida_core.rag.embeddings import EmbeddingAdapter, LocalOnnxBgeEmbedding
-from shida_core.rag.fts import search_tokens
 from shida_core.rag.index import VectorIndex
 from shida_core.rag.parsers import ImportDocument, Parsed, parse
 from shida_core.rag.retriever import Retriever
@@ -32,6 +33,7 @@ class Library:
         self.downloader = ModelDownloader(self.index)
         self.providers = ProviderRegistry(self.index)
         self.retriever = Retriever(self.providers)
+        self.organizer = Organizer(self)
 
     def documents(
         self, document_id: str | None = None
@@ -40,6 +42,8 @@ class Library:
         rows = self.store.db.execute(
             "SELECT d.document_id,d.title,d.file_name,d.doc_kind,d.cloud_consent,"
             "d.created_at,d.updated_at,v.version_id,v.char_count,v.parse_warning,"
+            "coalesce(s.revision,0) AS structure_revision,coalesce(s.mode,'legacy') AS structure_mode,"
+            "count(DISTINCT x.point_id) AS point_count,count(nullif(x.question,'')) AS question_count,"
             "CASE WHEN v.parse_status='fts_ready' AND count(c.chunk_id)>0 THEN "
             "CASE WHEN count(i.chunk_id)=count(c.chunk_id) THEN 'hybrid_ready' "
             "ELSE 'fts_ready' END "
@@ -47,6 +51,8 @@ class Library:
             "FROM documents d JOIN document_versions v USING(document_id) "
             "LEFT JOIN chunks c USING(version_id) LEFT JOIN index_members i "
             "ON i.chunk_id=c.chunk_id AND i.generation_id=? "
+            "LEFT JOIN document_structures s ON s.version_id=v.version_id "
+            "LEFT JOIN chunk_context x ON x.chunk_id=c.chunk_id "
             "WHERE d.deleted=0 AND (? IS NULL OR d.document_id=?) "
             "GROUP BY v.version_id ORDER BY d.created_at DESC",
             (self.index.active(), document_id, document_id),
@@ -81,11 +87,12 @@ class Library:
                 )
             ]
         )
-        return {**doc.wire(), "chunks": chunks}
+        view = None if doc.parse_status == "revoked" else materials.read(self.store.db, doc.version_id)
+        return {**doc.wire(), "chunks": chunks, **({"reading": view.wire()} if view else {})}
 
     def _prepare(
         self, request: ImportDocument
-    ) -> tuple[Parsed, list[tuple[Chunk, str]]]:
+    ) -> tuple[Parsed, m.ReadingView, list[materials.Entry]]:
         """解析和分词不接触数据库，避免在解析 PDF 期间阻塞音频和取消命令。"""
         parsed = parse(request)
         local = self.index.local
@@ -94,14 +101,16 @@ class Library:
             if isinstance(local, LocalOnnxBgeEmbedding) and local.ready
             else None
         )
-        return parsed, [
-            (c, search_tokens(c.title_path + " " + c.text))
-            for c in chunk_document(parsed, count)
-        ]
+        view = local_view(parsed, "qa" if request.doc_kind == "auto" else request.doc_kind)
+        return parsed, view, materials.prepare(view, count)
 
     async def ingest(self, request: ImportDocument) -> m.DocumentSummary:
         """先解析成功再保存原件；导入和勾选授权均不会自动发送建库请求。"""
-        parsed, chunks = await asyncio.to_thread(self._prepare, request)
+        parsed, view, chunks = await asyncio.to_thread(self._prepare, request)
+        # 自动识别只能归入参考类，网页教程中的“我负责”绝不能自动成为个人履历。
+        kind = request.doc_kind
+        if kind == "auto":
+            kind = "qa" if any(entry.question for entry in chunks) else "knowledge"
         digest = hashlib.sha256(parsed.raw).hexdigest()
         self.root.mkdir(exist_ok=True)
         path = self.root / digest
@@ -118,7 +127,7 @@ class Library:
                         doc_id,
                         request.title.strip() or request.file_name,
                         request.file_name,
-                        request.doc_kind,
+                        kind,
                         request.cloud_consent,
                         stamp,
                         stamp,
@@ -135,25 +144,7 @@ class Library:
                         parsed.warning,
                     ),
                 )
-                for ordinal, (chunk, words) in enumerate(chunks):
-                    cid = uuid4().hex
-                    db.execute(
-                        "INSERT INTO chunks VALUES(?,?,?,?,?,?,?,?,?)",
-                        (
-                            cid,
-                            version,
-                            ordinal,
-                            chunk.title_path,
-                            chunk.page_number,
-                            chunk.text,
-                            chunk.char_start,
-                            chunk.char_end,
-                            chunk.content_hash,
-                        ),
-                    )
-                    db.execute(
-                        "INSERT INTO chunks_fts VALUES(?,?)", (cid, words)
-                    )
+                materials.publish(db, version, view, chunks)
         except Exception:
             if created:
                 path.unlink(missing_ok=True)
@@ -188,6 +179,7 @@ class Library:
         """先停在途发送，再原子移除所有检索通道；删除时只释放最后一份原件。"""
         doc = self.get(document_id)
         self.index.cancel_rebuild()
+        self.organizer.forget(document_id)
         with self.store.transaction() as db:
             db.execute(
                 "UPDATE documents SET deleted=?,cloud_consent=0,updated_at=? WHERE document_id=?",
@@ -198,11 +190,8 @@ class Library:
                 "RETURNING content_hash",
                 (doc.version_id,),
             ).fetchone()[0]
-            db.execute(
-                "DELETE FROM chunks_fts WHERE chunk_id IN "
-                "(SELECT chunk_id FROM chunks WHERE version_id=?)",
-                (doc.version_id,),
-            )
+            materials.discard(db, doc.version_id)
+            db.execute("DELETE FROM document_structures WHERE version_id=?", (doc.version_id,))
             db.execute(
                 "DELETE FROM index_members WHERE chunk_id IN "
                 "(SELECT chunk_id FROM chunks WHERE version_id=?)",

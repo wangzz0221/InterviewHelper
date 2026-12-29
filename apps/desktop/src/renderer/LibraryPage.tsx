@@ -3,12 +3,18 @@ import {useEffect, useRef, useState} from 'react';
 import type {
   Citation, DocKind, DocumentSummary, EmbeddingProviderStatus, InterviewPackage,
 } from '@shida/contracts';
-import type {DocumentDetail, IndexPreview} from '../bridge';
+import type {IndexPreview} from '../bridge';
 import {ModelDownload} from './ModelDownload';
 import {Evidence, kinds, retrieval, useOperation} from './InterviewFields';
+import {StealthSelect} from './StealthSelect';
 
-const states = {fts_ready: '全文就绪', needs_review: '待核验', indexing: '索引中',
-  hybrid_ready: '混合就绪', revoked: '已撤销', failed: '解析失败'};
+import {LibraryBrowser} from './LibraryBrowser';
+import {LibraryReader, OrganizeNotice} from './LibraryReader';
+import {isMarkdown, useLibraryReading} from './useLibraryReading';
+import './library.css';
+
+const sections = ['我的资料', '导入资料', '检索试搜', '向量索引'] as const;
+type Section = typeof sections[number];
 
 /** 本地输入防抖试搜；云模式必须主动提交，不能把未写完的问题逐键发送给收费服务。 */
 function Search({docs, packages, local}: {
@@ -24,8 +30,10 @@ function Search({docs, packages, local}: {
     if (!query.trim() || id !== revision.current) return;
     pending(true);
     report('');
-    const documentVersionIds = docs.filter(d => d.parseStatus !== 'revoked').map(d => d.versionId);
-    void window.shida.searchLibrary(packageId ? {query, packageId} : {query, documentVersionIds})
+    const single = packageId.startsWith('doc:');
+    const documentVersionIds = docs.filter(d => d.parseStatus !== 'revoked' &&
+        (!single || d.versionId === packageId.slice(4))).map(d => d.versionId);
+    void window.shida.searchLibrary(packageId && !single ? {query, packageId} : {query, documentVersionIds})
         .then(rows => { if (id === revision.current) show(rows); })
         .catch(() => { if (id === revision.current) report('试搜失败，请检查检索服务。'); })
         .finally(() => { if (id === revision.current) pending(false); });
@@ -39,13 +47,18 @@ function Search({docs, packages, local}: {
     const timer = setTimeout(() => search(id), 300);
     return () => clearTimeout(timer);
   }, [local, query, packageId, docs]);
-  return <article className="panel"><h2>检索试搜</h2>
+  return <article className="panel"><h2>用面试问题测试资料命中情况</h2>
+    <small>{local ? '输入后自动在本机检索。' : '点击试搜才会提交，云端向量检索可能发送查询词。'}</small>
     <form className="row" onSubmit={event => { event.preventDefault(); search(++revision.current); }}>
-      <select aria-label="试搜范围" value={packageId}
-          onChange={e => { select(e.target.value); show(undefined); }}>
-        <option value="">全部可用资料</option>
-        {packages.map(p => <option key={p.packageId} value={p.packageId}>{p.name}</option>)}
-      </select>
+      <StealthSelect aria-label="试搜范围" value={packageId}
+          onChange={next => { select(next); show(undefined); }}
+          options={[
+            {value: '', label: '全部可用资料'},
+            ...docs.filter(d => d.parseStatus !== 'revoked').map(d => ({
+              value: 'doc:' + d.versionId, label: d.title, group: '单份资料',
+            })),
+            ...packages.map(p => ({value: p.packageId, label: p.name})),
+          ]}/>
       <input aria-label="查询词" placeholder="输入技术术语或面试问题" value={query}
           onChange={e => { setQuery(e.target.value); show(undefined); }}/>
       <button className="primary" disabled={busy || !query.trim()}>试搜</button>
@@ -61,7 +74,7 @@ function Preview({preview, confirm, cancel}: {preview: IndexPreview; confirm: ()
     <h2>确认云端向量外发</h2>
     <p>目标：{preview.provider} · {preview.model}</p>
     <p>已授权外发：{preview.authorizedDocuments.map(d => d.title).join('、') || '无'}</p>
-    <p>预计 {preview.estimatedChars} 字 · {preview.estimatedChunks} 个分块</p>
+    <p>预计 {preview.estimatedChars} 字 · {preview.estimatedChunks} 条向量输入（含独立问题）</p>
     <p>仅限本地，不会外发：{preview.localOnlyDocuments.map(d => d.title).join('、') || '无'}</p>
     <p className="warning">{preview.warning}</p>
     <div className="row"><button onClick={cancel}>返回</button>
@@ -77,23 +90,30 @@ export function LibraryPage() {
   const [packages, setPackages] = useState<InterviewPackage[]>([]);
   const [status, setStatus] = useState<EmbeddingProviderStatus>();
   const [preview, setPreview] = useState<IndexPreview>();
-  const [deleting, setDeleting] = useState('');
-  const [detail, setDetail] = useState<DocumentDetail>();
-  const [docKind, kind] = useState<DocKind>('knowledge');
+  const [section, show] = useState<Section>('我的资料');
+  const [selected, select] = useState('');
+  const [source, choose] = useState<'file'|'text'>('file');
+  const [docKind, kind] = useState<DocKind|'auto'>('auto');
   const [bindPackageId, bind] = useState('');
   const [title, name] = useState('');
   const [text, paste] = useState('');
   const [generation, watch] = useState('');
+  const [ai, enableAi] = useState(false);
+  const [pendingFile, reviewFile] = useState<DocumentSummary>();
+  // 离页再回来时本地轮询句柄已消失，仍应允许取消由 Core 管理的重建。
+  const indexing = !!generation || docs.some(d => d.parseStatus === 'indexing');
   const {run, busy, message, setMessage} = useOperation();
+  const reading = useLibraryReading(refresh, setMessage);
   async function refresh() {
     setPreview(undefined);
-    setDetail(undefined);
-    setDeleting('');
-    setDocs(await api.listDocuments());
-    setStatus(await api.embeddingStatus());
+    const rows = await api.listDocuments();
+    setDocs(rows);
+    setStatus(await api.embeddingStatus().catch(() => undefined));
+    setPackages(await api.listPackages());
+    return rows;
   }
   useEffect(() => {
-    void run(async () => { await refresh(); setPackages(await api.listPackages()); });
+    void run(async () => { if (!(await refresh()).length) show('导入资料'); });
   }, [api]);
   useEffect(() => {
     if (!generation) return;
@@ -132,87 +152,141 @@ export function LibraryPage() {
       if (!file) paste('');
       name('');
       await refresh();
-      if (bindPackageId) setPackages(await api.listPackages());
+      select(doc.documentId);
+      show('我的资料');
+      if (file && isMarkdown(doc)) {
+        enableAi(false);
+        return '《' + doc.title + '》已按 Markdown 结构在本地解析，未调用 AI。';
+      }
+      if (ai) {
+        enableAi(false);
+        if (!doc.charCount) return '没有可排版的文字。扫描件请先做文字识别再导入。';
+        if (!reading.llm?.configured) {
+          return '已在本地导入，未发送资料。连接问答模型后可在资料详情中使用 AI 解析。';
+        }
+        // 文件必须先由主进程读取，解析后才能显示实际处理量。粘贴时该信息已在提交前展示。
+        if (file) {
+          reviewFile(doc);
+          return;
+        }
+        reading.start(doc, true);
+        return;
+      }
       return '已导入：' + doc.title;
     });
   }
   function modify(action: () => Promise<unknown>) {
     void run(async () => { await action(); watch(''); await refresh(); });
   }
-  return <section className="page scroll m3">
-    <div className="row"><h1>知识库</h1><div className="spacer"/>
-      <button disabled={busy} onClick={() => void run(refresh)}>刷新</button></div>
-    {message && <p className="notice" role="status">{message}</p>}
-    <fieldset disabled={busy}>
-      <article className="panel"><h2>{retrieval(status)}</h2>
+  function changeSection(next: Section) {
+    enableAi(false);
+    if (next === '导入资料') void reading.reloadModel();
+    setPreview(undefined);
+    setMessage('');
+    show(next);
+  }
+  if (reading.pending) {
+    const job = reading.job;
+    return <section className="page m3 library"><article className="panel">
+      <h2>{reading.progress}</h2>
+      <p role="status">{job?.total ? '已完成 ' + job.completed + ' / ' + job.total : '正在处理…'}</p>
+      <button disabled={reading.progress === '正在取消处理'} onClick={() => void reading.cancel()}>取消处理</button>
+    </article></section>;
+  }
+  if (reading.reader) return <section className="page m3 library">
+    <LibraryReader {...reading.reader} pending={reading.pending} close={reading.close}
+        localReady={status?.mode === 'local' && status.localModelReady}
+        apply={reading.job?.status === 'preview' ? reading.apply : undefined}/>
+  </section>;
+  if (pendingFile) return <section className="page m3 library">
+    <article className="panel">
+      <h2>{pendingFile.title}</h2>
+      <p>已保存到本机。请确认提取文字的发送范围。</p>
+      {pendingFile.parseWarning && <p className="warning">{pendingFile.parseWarning}</p>}
+      <OrganizeNotice reading={reading} count={pendingFile.charCount}/>
+      <div className="row">
+        <button onClick={() => reviewFile(undefined)}>仅保留本地解析</button>
+        <button className="primary" disabled={!reading.llm?.configured || !pendingFile.charCount}
+            onClick={() => { reviewFile(undefined); reading.start(pendingFile, true); }}>开始 AI 解析</button>
+      </div>
+    </article>
+  </section>;
+  return <section className="page m3 library">
+    <div className="library-title"><h1>知识库</h1><span className="count">{docs.length}</span>
+      <div className="spacer"/>
+      <button disabled={busy} onClick={() => void run(async () => {
+        await Promise.all([refresh(), reading.reloadModel()]);
+      })}>刷新</button>
+    </div>
+    <div className="library-tabs">
+      {sections.map(next => <button key={next} disabled={busy} aria-pressed={section === next}
+          onClick={() => changeSection(next)}>{next}{next === '向量索引' && generation ? ' · 更新中' : ''}</button>)}
+    </div>
+    {message && <div className="notice" role="status">{message}</div>}
+    <fieldset className="library-zone scroll" disabled={busy}>
+      {section === '我的资料' && <LibraryBrowser {...{docs, packages, selected, select, modify, reading}}
+          startImport={() => changeSection('导入资料')}/>}
+      {section === '导入资料' && <article className="panel library-import">
+        <div className="row"><button aria-pressed={source === 'file'} onClick={() => choose('file')}>导入文件</button>
+          <button aria-pressed={source === 'text'} onClick={() => choose('text')}>粘贴文字</button></div>
+        <div className="fields">
+          <label>资料类型<StealthSelect aria-label="资料类型" value={docKind}
+              onChange={next => kind(next as DocKind|'auto')}
+              options={[
+                {value: 'auto', label: '自动识别问答或公共知识'},
+                ...Object.entries(kinds).map(([id, label]) => ({value: id, label})),
+              ]}/></label>
+          <label>关联面试包<StealthSelect aria-label="导入后同时绑定到岗位包" value={bindPackageId}
+              onChange={bind}
+              options={[
+                {value: '', label: '暂不关联'},
+                ...packages.map(p => ({value: p.packageId, label: p.name})),
+              ]}/></label>
+        </div>
+        <label>资料标题<input placeholder="可选，留空自动命名" value={title} onChange={e => name(e.target.value)}/></label>
+        {docKind === 'auto' && <small>个人简历、项目经历或岗位描述请手动选择资料类型。</small>}
+        <div className="reading-actions">
+          <label><input type="checkbox" checked={ai} onChange={e => {
+            enableAi(e.target.checked);
+            if (e.target.checked && !reading.llm?.configured) void reading.reloadModel();
+          }}/> AI 智能整理</label>
+          <small>{source === 'file' ? 'Markdown 文件自动在本地解析。PDF、DOCX 和 TXT 可用 AI 整理为 Markdown。' :
+            '适合排版混乱的文字。已有规范标题和问答时，直接本地导入即可。'}</small>
+          {ai && <OrganizeNotice reading={reading} count={source === 'text' ? text.length : undefined}/>}
+        </div>
+        {source === 'file' ? <div className="file-import">
+          <button className="primary" onClick={() => ingest(true)}>选择文件导入</button>
+          <small>支持 MD、TXT、DOCX 和含可选文字的 PDF，单文件最多 20 MB。</small>
+        </div> : <>
+          <textarea rows={7} aria-label="粘贴文本" placeholder="在此粘贴文本或 Markdown" value={text}
+              onChange={e => paste(e.target.value)}/>
+          <button className="primary" disabled={!text.trim()} onClick={() => ingest(false)}>粘贴文本入库</button>
+        </>}
+        <p className="subtle">导入后即可全文检索。{ai && reading.llm?.configured ? '整理完成后可对照原文再应用。' :
+          '可在「向量索引」中启用混合检索。'}</p>
+      </article>}
+      {section === '检索试搜' && <Search local={status?.mode === 'local'}
+          key={docs.map(d => d.versionId + d.parseStatus + d.cloudConsent + d.structureRevision).join(':')}
+          docs={docs} packages={packages}/>}
+      {section === '向量索引' && <article className="panel"><h2>{retrieval(status)}</h2>
         {status && <div className="row"><small>已索引 {status.indexedChunkCount} 块 · 待建 {status.pendingChunkCount} 块</small>
           <div className="spacer"/>
-          <button disabled={status.mode === 'local' && !status.localModelReady}
+          <button disabled={indexing || !!preview || status.mode === 'local' && !status.localModelReady}
               onClick={() => void run(async () => {
                 if (status.mode === 'local') return rebuild();
                 setPreview(await api.previewIndexRebuild());
               })}>重建向量索引</button>
-          <button onClick={() => void run(async () => {
+          {indexing && <button onClick={() => void run(async () => {
             setPreview(undefined); watch(''); setStatus(await api.cancelIndexRebuild());
+            setDocs(await api.listDocuments());
             return '已请求取消，保留可用索引。';
-          })}>取消重建</button></div>}
+          })}>取消重建</button>}</div>}
         {status?.mode === 'local' && !status.localModelReady &&
           <ModelDownload ready={false} refresh={setStatus}/>}
         {status?.mode === 'cloud' && <small>云端向量 · {status.cloudEndpoint} · 试搜可能发送查询词。</small>}
         {preview && <Preview preview={preview} cancel={() => setPreview(undefined)}
             confirm={() => void run(() => rebuild(preview.previewId))}/>}
-      </article>
-      <article className="panel"><h2>导入资料</h2>
-        <label>导入后同时绑定到岗位包<select value={bindPackageId} onChange={e => bind(e.target.value)}>
-          <option value="">不绑定岗位包</option>
-          {packages.map(p => <option key={p.packageId} value={p.packageId}>{p.name}</option>)}
-        </select></label>
-        <div className="row"><select aria-label="资料类型" value={docKind} onChange={e => kind(e.target.value as DocKind)}>
-          {Object.entries(kinds).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select><input aria-label="资料标题" placeholder="标题（可选）" value={title} onChange={e => name(e.target.value)}/>
-          <button onClick={() => ingest(true)}>选择文件导入</button></div>
-        <small>MD / TXT / DOCX / PDF · 单文件 ≤ 20 MB · 默认不授权云端向量</small>
-        <textarea aria-label="粘贴文本" placeholder="或在此粘贴纯文本 / Markdown" value={text}
-            onChange={e => paste(e.target.value)}/>
-        <button className="primary" disabled={!text.trim()} onClick={() => ingest(false)}>粘贴文本入库</button>
-      </article>
-      <Search local={status?.mode === 'local'} key={docs.map(d => d.versionId + d.parseStatus + d.cloudConsent).join(':')} docs={docs} packages={packages}/>
-      <article className="panel"><h2>资料列表 · {docs.length}</h2>
-        {!docs.length && <small>导入第一份资料后即可全文试搜。</small>}
-        {docs.map(doc => {
-          const {documentId: id, parseStatus} = doc;
-          const revoked = parseStatus === 'revoked';
-          return <div className="doc-row" key={id}>
-            <div className="row"><span className="badge">{kinds[doc.docKind]}</span><strong>{doc.title}</strong>
-              <small>{doc.charCount} 字 · {doc.chunkCount} 块 · {states[parseStatus]}</small></div>
-            {doc.parseWarning && <p className="warning">{doc.parseWarning}</p>}
-            <div className="row"><label><input type="checkbox" checked={doc.cloudConsent} disabled={revoked}
-                onChange={e => {
-                  const cloudConsent = e.target.checked;
-                  modify(() => api.setDocumentConsent({documentId: id, cloudConsent}));
-                }}/>云端向量外发授权</label>
-              <div className="spacer"/>
-              <button onClick={() => void run(async () => {
-                setDetail(detail?.documentId === id ? undefined : await api.getDocumentDetail(id));
-              })}>分块详情</button>
-              <button disabled={revoked} onClick={() => modify(() => api.revokeDocument(id))}>撤销停用</button>
-              <button className="danger" onClick={() => setDeleting(id)}>彻底删除</button></div>
-            {deleting === id && <div className="inset" role="dialog" aria-label="彻底删除资料">
-              <p>彻底删除《{doc.title}》？所有面试包将失去该资料。</p>
-              <div className="row"><button onClick={() => setDeleting('')}>取消</button>
-                <button className="danger" onClick={() => {
-                  setDeleting('');
-                  modify(() => api.deleteDocument(id));
-                }}>确认彻底删除</button></div>
-            </div>}
-            {detail?.documentId === id && <div className="inset scroll chunks">
-              {detail.chunks.map(chunk => <section key={chunk.chunkId}>
-                <small>{chunk.titlePath || '正文'}{chunk.pageNumber && ' · 第 ' + chunk.pageNumber + ' 页'}</small>
-                <p>{chunk.text}</p></section>)}
-              {!detail.chunks.length && <small>没有可展示的文字分块。</small>}</div>}
-          </div>;
-        })}
-      </article>
+      </article>}
     </fieldset>
   </section>;
 }

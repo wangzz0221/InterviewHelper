@@ -9,17 +9,35 @@ from shida_core import models as m
 from shida_core.prompts import layers
 from shida_core.providers.registry import Capability
 from shida_core.providers.openai_llm import GenerationError, LlmConfig
+from shida_core.providers.secrets import ApiKey
 from shida_core.rag.embeddings import EmbeddingConfig
+from shida_core.rag.organizer import OrganizeRequest
 from shida_core.rag.parsers import ImportDocument
 from shida_core.sessions.coordinator import SessionCoordinator
+from shida_core.storage.history import delete_sessions
 
 T = TypeVar("T", bound=m.WireModel)
+
+
+class DeleteHistory(m.WireModel):
+    """只接受具体会话号，不接受筛选条件、通配符或隐含的全部删除。"""
+
+    session_ids: list[m.Identifier] = Field(min_length=1)
+
+
+class CatalogConnection(m.WireModel):
+    """空对象查询生效服务。新连接的地址和一次性密钥必须成对出现。"""
+
+    base_url: str | None = None
+    api_key: ApiKey | None = Field(default=None, repr=False, exclude=True)
 
 
 class Analyze(m.WireModel):
     """云端增强必须由本次请求显式开启。"""
 
     use_llm: bool = False
+    # 老调用者会把分析结果原样提交为完整版本，不能给它们增加只读的临时字段。
+    include_source: bool = False
 
 
 class Preview(m.WireModel):
@@ -74,6 +92,12 @@ def mount_management(app: FastAPI) -> None:
         """延迟到生命周期启动后再访问单写者。"""
         return app.state.core
 
+    @app.post("/v1/history/delete")
+    async def delete_history(request: Request) -> dict:
+        """返回实际删除的去重数量，不向桌面回传已删除正文。"""
+        data = await _body(request, DeleteHistory)
+        return {"deleted": delete_sessions(core().store, data.session_ids)}
+
     @app.get("/v1/providers/llm")
     async def llm_status() -> dict:
         """只暴露生成服务独立槽位的脱敏配置。"""
@@ -83,8 +107,27 @@ def mount_management(app: FastAPI) -> None:
     async def configure_llm(request: Request) -> dict:
         """不复用语音或向量密钥，失败不改变现有配置。"""
         config = await _body(request, LlmConfig)
-        core().providers.configure(Capability.CHAT, config)
+        await core().providers.configure(Capability.CHAT, config)
         return await llm_status()
+
+    @app.post("/v1/providers/llm/models")
+    async def list_llm_models(request: Request) -> list[str]:
+        """使用临时连接发现型号，不切换正在答题的模型或写入配置。"""
+        draft = await _body(request, CatalogConnection)
+        provider = core().providers.model(Capability.CHAT)
+        if draft.model_fields_set:
+            if not draft.base_url or not draft.api_key:
+                raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, "请填写服务地址和密钥", 400)
+            temporary = provider.configured(LlmConfig(
+                preset="custom", base_url=draft.base_url, api_key=draft.api_key, model="catalog",
+            ))
+            try:
+                models = await temporary.list_models()
+            finally:
+                await temporary.aclose()
+        else:
+            models = await provider.list_models()
+        return models if provider is core().providers.model(Capability.CHAT) else []
 
     @app.post("/v1/providers/llm/probe")
     async def probe_llm() -> dict:
@@ -104,7 +147,7 @@ def mount_management(app: FastAPI) -> None:
     async def configure_vision(request: Request) -> dict:
         """视觉凭据独立校验，不能回退到回答服务。"""
         config = await _body(request, LlmConfig)
-        core().configure_vision(config)
+        await core().providers.configure(Capability.VISION, config)
         return await vision_status()
 
     @app.post("/v1/providers/vision/probe")
@@ -218,6 +261,18 @@ def mount_management(app: FastAPI) -> None:
             .wire()
         )
 
+    @app.post("/v1/library/documents/{document_id}/structure")
+    async def organize(document_id: str, request: Request) -> dict:
+        """仅此入口可主动启动标注；查询、查看和应用不触发云端整理。"""
+        return core().library.organizer.start(document_id, await _body(request, OrganizeRequest))
+
+    @app.post("/v1/library/documents/{document_id}/structure/{job_id}/{action}")
+    async def structure_action(document_id: str, job_id: str, action: str) -> dict:
+        """只允许对既有的文档票据执行固定操作。"""
+        if action not in ("status", "apply", "cancel"):
+            raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, "无效的整理操作", 400)
+        return core().library.organizer.act(document_id, job_id, action)
+
     @app.post("/v1/library/documents/{document_id}/revoke")
     async def revoke(document_id: str) -> dict:
         """全局禁用当前资料。"""
@@ -328,7 +383,16 @@ def mount_management(app: FastAPI) -> None:
         """默认只执行本地分析，明确授权时才使用当前生成服务。"""
         data = await _body(request, Analyze)
         service = core()
-        package = await service.packages.analyze_package(
-            package_id, service.providers.model(Capability.CHAT) if data.use_llm else None
-        )
-        return package.wire()
+        try:
+            package, enhanced = await service.packages.analyze_package(
+                package_id, service.providers.model(Capability.CHAT) if data.use_llm else None
+            )
+        except GenerationError as exc:
+            # 仅透传适配器和解析器定义的安全文案，不返回供应商正文或请求体。
+            if data.include_source:
+                return {"analysisSource": "failed", "analysisError": str(exc)}
+            raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, str(exc), 400) from None
+        result = package.wire()
+        if data.include_source:
+            result["analysisSource"] = "ai" if enhanced else "local"
+        return result

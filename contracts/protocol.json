@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "protocolVersion": "1.0",
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "anyOf": [
     {
       "$ref": "#/$defs/CommandEnvelope"
@@ -35,6 +35,12 @@
     },
     {
       "$ref": "#/$defs/DocumentSummary"
+    },
+    {
+      "$ref": "#/$defs/StructureJob"
+    },
+    {
+      "$ref": "#/$defs/ReadingView"
     },
     {
       "$ref": "#/$defs/DocumentChunk"
@@ -491,8 +497,8 @@
       "description": "候选状态可按游标回放。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -977,8 +983,8 @@
       "description": "临时增量不占用持久游标。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -1319,6 +1325,31 @@
         "updatedAt": {
           "title": "Updatedat",
           "type": "string"
+        },
+        "structureRevision": {
+          "default": 0,
+          "title": "Structurerevision",
+          "type": "integer"
+        },
+        "structureMode": {
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "local",
+            "ai"
+          ],
+          "title": "Structuremode",
+          "type": "string"
+        },
+        "pointCount": {
+          "default": 0,
+          "title": "Pointcount",
+          "type": "integer"
+        },
+        "questionCount": {
+          "default": 0,
+          "title": "Questioncount",
+          "type": "integer"
         }
       },
       "required": [
@@ -1950,8 +1981,8 @@
       "description": "仅旧库回放保留原始提交游标，读取时补齐起始片号。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2002,8 +2033,8 @@
       "description": "电平不写入持久事件流。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2056,10 +2087,28 @@
           "enum": [
             "deepseek",
             "qwen",
+            "kimi",
+            "glm",
+            "openai",
             "custom"
           ],
           "title": "Preset",
           "type": "string"
+        },
+        "customName": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "pattern": "^[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S} ]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customname"
         },
         "baseUrl": {
           "title": "Baseurl",
@@ -2241,8 +2290,8 @@
       "description": "已提交的模式切换。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2360,8 +2409,8 @@
       "description": "临时句不参与断线回放。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2797,6 +2846,126 @@
       "title": "QuestionVersion",
       "type": "object"
     },
+    "ReadingNode": {
+      "additionalProperties": false,
+      "description": "显示文本从提取正文的原始区间读取，绝不采用模型生成的文字。",
+      "properties": {
+        "kind": {
+          "enum": [
+            "heading",
+            "question",
+            "paragraph",
+            "code",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "level": {
+          "title": "Level",
+          "type": "integer"
+        },
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "title": "End",
+          "type": "integer"
+        },
+        "pageNumber": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pagenumber"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent"
+        },
+        "markdown": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Markdown"
+        }
+      },
+      "required": [
+        "kind",
+        "level",
+        "start",
+        "end",
+        "text"
+      ],
+      "title": "ReadingNode",
+      "type": "object"
+    },
+    "ReadingView": {
+      "additionalProperties": false,
+      "description": "原文和目录的只读投影，结构校验由 Core 完成。",
+      "properties": {
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/ReadingNode"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "local",
+            "ai"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "digest",
+        "nodes",
+        "mode",
+        "revision"
+      ],
+      "title": "ReadingView",
+      "type": "object"
+    },
     "RetryCommand": {
       "additionalProperties": false,
       "description": "在原修订下追加回答尝试。",
@@ -2951,8 +3120,8 @@
           "type": "string"
         },
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -2985,8 +3154,8 @@
       "description": "仅定稿和修订推进游标。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3159,8 +3328,8 @@
       "description": "会话生命周期事件不重复携带整场内容。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3524,8 +3693,8 @@
       "description": "重取提示不能携带可推进的提交序号。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3633,13 +3802,72 @@
       "title": "StopCommand",
       "type": "object"
     },
+    "StructureJob": {
+      "additionalProperties": false,
+      "description": "长文分批整理与本地编码在后台执行，查询状态不会重复发送。",
+      "properties": {
+        "jobId": {
+          "title": "Jobid",
+          "type": "string"
+        },
+        "documentId": {
+          "title": "Documentid",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "working",
+            "preview",
+            "applying",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "completed": {
+          "default": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "total": {
+          "default": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadingView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "documentId",
+        "status"
+      ],
+      "title": "StructureJob",
+      "type": "object"
+    },
     "TaskEvent": {
       "additionalProperties": false,
       "description": "问题与任务事件必须包含完整版本坐标。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -3806,8 +4034,8 @@
       "description": "音轨状态随区间事务持久化。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4289,8 +4517,8 @@
       "description": "译文绑定原句标识。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4386,8 +4614,8 @@
       "description": "已提交的翻译开关和目标语言。",
       "properties": {
         "schemaVersion": {
-          "const": 5,
-          "default": 5,
+          "const": 6,
+          "default": 6,
           "title": "Schemaversion",
           "type": "integer"
         },
@@ -4574,7 +4802,8 @@
           "type": "string"
         },
         "grantVersion": {
-          "exclusiveMinimum": 0,
+          "default": 0,
+          "minimum": 0,
           "title": "Grantversion",
           "type": "integer"
         },
@@ -4609,7 +4838,6 @@
         "commandId",
         "sessionId",
         "batchId",
-        "grantVersion",
         "images"
       ],
       "title": "VisualSubmission",

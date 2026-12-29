@@ -10,6 +10,7 @@ const electron = vi.hoisted(() => ({
   contextBridge: {exposeInMainWorld: vi.fn()},
   ipcRenderer: {invoke: vi.fn(), send: vi.fn(), on: vi.fn(), removeListener: vi.fn()},
   ipcMain: {handle: vi.fn(), on: vi.fn()},
+  clipboard: {writeText: vi.fn()},
   BrowserWindow: {fromWebContents: vi.fn(() => ({}))},
   shell: {openExternal: vi.fn()},
   dialog: {showOpenDialog: vi.fn()},
@@ -22,19 +23,22 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
       [string, DesktopApi];
   expect(name).toBe('shida');
   expect(Object.keys(api).sort()).toEqual([
+    'copyText',
     'visionStatus', 'saveVisionConfig', 'clearVisionConfig', 'probeVision', 'captureState',
     'capture', 'displays', 'selectDisplay', 'onCapture', 'codingWidth',
     'probeAsr', 'modelDownloadStatus', 'startModelDownload', 'cancelModelDownload', 'openBgeModelPage',
     'asrStatus', 'audioDevices', 'clearAsrConfig', 'command', 'control', 'hotkeys',
     'onRuntime', 'onWindow', 'runtime', 'saveAsrConfig',
-    'sessions', 'setInteractiveZone', 'snapshot', 'subscribe', 'windowState',
-    'llmStatus', 'saveLlmConfig', 'clearLlmConfig', 'probeLlm', 'embeddingStatus',
+    'sessions', 'deleteSessions', 'setInteractiveZone', 'snapshot', 'subscribe', 'windowState',
+    'llmStatus', 'saveLlmConfig', 'clearLlmConfig', 'probeLlm', 'listLlmModels', 'embeddingStatus',
     'saveEmbeddingConfig', 'clearEmbeddingConfig', 'pickLocalDir', 'listDocuments',
     'importTextDocument', 'pickAndImportDocument', 'getDocumentDetail', 'setDocumentConsent',
+    'organizeDocument', 'structureAction',
     'revokeDocument', 'deleteDocument', 'previewIndexRebuild', 'rebuildIndex', 'cancelIndexRebuild',
     'searchLibrary', 'listPackages', 'getPackage', 'createPackage', 'updatePackage', 'duplicatePackage',
     'deletePackage', 'analyzePackage', 'getPrompts', 'savePrompts', 'previewPrompts',
   ].sort());
+  await api.copyText('代码');
   await api.audioDevices();
   await api.asrStatus();
   await api.saveAsrConfig({model: 'demo'});
@@ -45,6 +49,7 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
   await api.cancelModelDownload();
   await api.openBgeModelPage();
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    ['clipboard:writeText', '代码'],
     ['audio:devices'], ['asr:status'], ['asr:save', {model: 'demo'}], ['asr:clear'],
     ['asr:probe'], ['embedding:downloadStatus'], ['embedding:startDownload'],
     ['embedding:cancelDownload'], ['embedding:openModelPage'],
@@ -63,6 +68,23 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
     ['core:subscribe', 's'], ['core:unsubscribe', 's'],
     ['window:pointer-zone', true], ['window:pointer-zone', false],
   ]);
+});
+
+it('剪贴板仅允许主文档写入不超过 524288 字符的纯文本', async () => {
+  const url = 'file:///shida';
+  const contents = {mainFrame: {url}} as unknown as WebContents;
+  const core = new CoreSupervisor(() => {});
+  registerIpc(contents, url, {} as WindowManager, [], core, new SessionRoute(core));
+  const event = {sender: contents, senderFrame: contents.mainFrame};
+  const handlers = new Map<string, (event: unknown, input: unknown) => Promise<void>>(
+      electron.ipcMain.handle.mock.calls.map(([name, handler]) => [name, handler]));
+  const copy = handlers.get('clipboard:writeText')!;
+  const limit = '字'.repeat(524288);
+  await expect(copy({...event, senderFrame: {url}}, '子框架')).rejects.toThrow('来源无效');
+  await expect(copy(event, {text: '伪造'})).rejects.toThrow('操作失败');
+  await expect(copy(event, limit + '字')).rejects.toThrow('操作失败');
+  await expect(copy(event, limit)).resolves.toBeUndefined();
+  expect(electron.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(limit);
 });
 
 it('原生选择器拒绝伪造路径和子框架，取消时不读取字节也不保存目录', async () => {
@@ -101,6 +123,49 @@ it('原生选择器拒绝伪造路径和子框架，取消时不读取字节也�
   expect(await handlers.get('embedding:pickLocalDir')!(event)).toBeNull();
   expect(save).not.toHaveBeenCalled();
   await expect(handlers.get('library:detail')!(event, '../providers/llm')).rejects.toThrow('操作失败');
+});
+
+it.each(['stopped', 'active'] as const)('紧停回执为 %s 时只接受已停止的本场回执', async status => {
+  const core = new CoreSupervisor(() => {});
+  const route = new SessionRoute(core);
+  route.activate('live');
+  const close = vi.spyOn(core, 'close').mockResolvedValue();
+  const check = vi.spyOn(core, 'check').mockResolvedValue(null);
+  vi.spyOn(core, 'command').mockImplementation(async ({commandId}) => ({
+    commandId, code: 'OK', sessionId: 'live', committedSeq: 2,
+    result: {sessionId: 'live', status, startedAt: '', committedSeq: 2, questionCount: 0,
+      scenario: 'general', triggerMode: 'manual'},
+  }));
+  await route.stop();
+  expect(route.active).toBeUndefined();
+  if (status === 'stopped') {
+    expect(check).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+  } else {
+    expect(close).toHaveBeenCalledExactlyOnceWith(true);
+    expect(check).not.toHaveBeenCalled();
+  }
+});
+
+it('紧停立即断开订阅，服务超时只关闭一次受管进程', async () => {
+  vi.useFakeTimers();
+  try {
+    const core = new CoreSupervisor(() => {});
+    const route = new SessionRoute(core);
+    route.activate('live');
+    const unsubscribe = vi.spyOn(core, 'unsubscribeSession');
+    vi.spyOn(core, 'command').mockImplementation(() => new Promise<never>(() => {}));
+    const close = vi.spyOn(core, 'close').mockResolvedValue();
+    const stops = [route.stop(), route.stop()];
+    expect(unsubscribe).toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1200);
+    await Promise.all(stops);
+    expect(close).toHaveBeenCalledExactlyOnceWith(true);
+    expect(route.active).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('IPC-03 启动回执晚于紧停时补发取消，不得重开窗口', async () => {

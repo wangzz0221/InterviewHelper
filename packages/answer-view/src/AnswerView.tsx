@@ -1,13 +1,13 @@
 /** 只展示当前回答的安全语义节点。所有对外动作都由用户点击触发。 */
 import type {TerminalStatus} from '@shida/contracts';
-import {createElement, useMemo, useState, type ReactNode} from 'react';
+import {createElement, useEffect, useMemo, useState, type ReactNode} from 'react';
 
 import {highlight} from './highlight.js';
 import {renderAnswerContent, type AnswerFormat} from './parse.js';
 import {plainText} from './plainText.js';
 import type {SafeNode} from './sanitize.js';
 
-type CopyHandler = (text: string) => void;
+type CopyHandler = (text: string) => void|Promise<void>;
 
 export interface AnswerViewProps {
   answerVersionId: string;
@@ -15,6 +15,8 @@ export interface AnswerViewProps {
   contentFormat: AnswerFormat;
   status?: 'running'|`${TerminalStatus}`;
   className?: string;
+  /** 实时卡只保留代码块工具，历史阅读与其他宿主默认保留整答操作。 */
+  hideAnswerTools?: boolean;
   onCopyCode?: CopyHandler;
   onCopyPlainText?: CopyHandler;
   onCopyRaw?: CopyHandler;
@@ -30,20 +32,29 @@ interface CopyProps {
 
 /** 宿主可以接管复制；浏览器不支持剪贴板时保留手动选取能力。 */
 function CopyButton({label, text, onCopy}: CopyProps) {
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<'idle'|'pending'|'copied'|'failed'>('idle');
+  // 定时器只属于本次成功状态，重新复制或切换回答版本时立即清理。
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timer = setTimeout(() => setStatus('idle'), 1500);
+    return () => clearTimeout(timer);
+  }, [status]);
   async function copy(): Promise<void> {
-    setFailed(false);
+    setStatus('pending');
     try {
       const value = text();
       if (onCopy) await onCopy(value);
       else await navigator.clipboard.writeText(value);
+      setStatus('copied');
     } catch {
-      setFailed(true);
+      setStatus('failed');
     }
   }
   return <>
-    <button type="button" onClick={copy}>{label}</button>
-    {failed && <span role="status">复制失败，请手动选取</span>}
+    <button type="button" disabled={status === 'pending'} onClick={copy}>
+      {status === 'copied' ? '已复制' : label}
+    </button>
+    {status === 'failed' && <span role="status">复制失败，请手动选取</span>}
   </>;
 }
 
@@ -125,15 +136,15 @@ function VersionView(props: AnswerViewProps) {
       [sourceText, contentFormat]);
   return <section className={['answer-view', className].filter(Boolean).join(' ')}
       data-answer-version-id={answerVersionId} data-status={status}>
-    <div className="av-tools">
+    {!props.hideAnswerTools && <div className="av-tools">
       <button type="button" aria-pressed={raw} onClick={() => setRaw(!raw)}>
         {raw ? '返回排版' : '查看原文'}
       </button>
       <CopyButton label="复制纯文本" text={() => plainText(nodes)} onCopy={props.onCopyPlainText}/>
       <CopyButton label="复制原文" text={() => sourceText} onCopy={props.onCopyRaw}/>
-    </div>
+    </div>}
     <div className="av-body">
-      {raw ? <pre className="av-literal">{sourceText}</pre> : hasContent(nodes) ?
+      {raw && !props.hideAnswerTools ? <pre className="av-literal">{sourceText}</pre> : hasContent(nodes) ?
           renderNodes(nodes, props) :
           <span role="status">{status === 'running' ? '正在接收正文…' : '暂无可显示的正文'}</span>}
     </div>

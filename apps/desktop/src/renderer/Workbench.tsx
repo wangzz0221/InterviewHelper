@@ -10,8 +10,9 @@ import type {WindowState} from '../bridge';
 import {AppearanceControls, PassThroughControl, WindowBar} from './Appearance';
 import {CaptureBar} from './CaptureBar';
 import {QuestionPanel} from './QuestionPanel';
+import {StealthSelect} from './StealthSelect';
 import {project, trackActive, type ViewSnapshot} from './stream';
-import {TranscriptPanel} from './TranscriptPanel';
+import {MicTranscript, TranscriptPanel, useTranscriptSelection} from './TranscriptPanel';
 import {useQuestionActions} from './useQuestionActions';
 
 function Timer({start}: {start: string}) {
@@ -48,9 +49,9 @@ function CycleControls({interview, full}: {
   const nextMode = {auto: 'semi', semi: 'manual', manual: 'auto'} as const;
   const target = translation.enabled ? translation.targetLanguage : 'off';
   return <>
-    <button disabled={busy} title="点击切换问答触发模式" aria-label={'问答触发模式：' + modes[triggerMode]}
+    <button disabled={busy} data-tip="点击切换问答触发模式" aria-label={'问答触发模式：' + modes[triggerMode]}
         onClick={() => mode(nextMode[triggerMode])}>{modes[triggerMode]}</button>
-    {full && <button disabled={busy} title="点击切换实时翻译：关 → 中文 → 英文"
+    {full && <button disabled={busy} data-tip="点击切换实时翻译：关 → 中文 → 英文"
         onClick={() => translate(target === 'off' ? 'zh-CN' : target === 'zh-CN' ? 'en-US' : 'off')}>
       翻译：{target === 'off' ? '关' : target === 'zh-CN' ? '中' : '英'}</button>}
   </>;
@@ -63,7 +64,7 @@ export function Toolbar({state, online, start, end, busy, mic, interview}: Toolb
   return <WindowBar state={state}>
     <div className="bar-info">
       {start ? <Timer start={start}/> : <strong>拾答</strong>}
-      <span className={online ? 'online' : 'offline'} title="本机服务">
+      <span className={online ? 'online' : 'offline'} data-tip="本机服务">
         {online ? '已连接' : '未连接'}</span>
       {state.passThrough && <span className="pass-note">工具条可点 · 正文穿透中</span>}
       <div className="spacer"/>
@@ -71,40 +72,42 @@ export function Toolbar({state, online, start, end, busy, mic, interview}: Toolb
         <CycleControls interview={interview} full={state.layout === 'workbench'}/>}
       {interview && !collapsed && !state.passThrough && <ModeSelect value={interview.session.triggerMode}
           change={interview.mode} disabled={interview.busy}/>}
-      {interview && !state.passThrough && state.layout === 'workbench' && <select aria-label="实时翻译"
-          title="仅翻译新系统声定稿，切换至精简或折叠将关闭翻译"
+      {interview && !state.passThrough && state.layout === 'workbench' && <StealthSelect aria-label="实时翻译"
+          tip="仅翻译新系统声定稿，切换至精简或折叠将关闭翻译"
           value={interview.session.translation.enabled ? interview.session.translation.targetLanguage : 'off'}
-          disabled={interview.busy} onChange={e => interview.translate(e.target.value as Language|'off')}>
-        <option value="off">实时翻译：关</option>
-        <option value="zh-CN">翻译：开 · 中</option>
-        <option value="en-US">翻译：开 · 英</option>
-      </select>}
+          disabled={interview.busy}
+          onChange={next => interview.translate(next as Language|'off')}
+          options={[
+            {value: 'off', label: '实时翻译：关'},
+            {value: 'zh-CN', label: '翻译：开 · 中'},
+            {value: 'en-US', label: '翻译：开 · 英'},
+          ]}/>}
       <AppearanceControls/>
     </div>
-    <button title="隐藏 · Ctrl+Shift+H" aria-label="隐藏" onClick={() => void control('hide')}>
+    <button data-tip="隐藏 · Ctrl+Shift+H" aria-label="隐藏" onClick={() => void control('hide')}>
       <EyeOff/><span>隐藏</span></button>
     <PassThroughControl enabled={state.passThrough}/>
     {mic && <button className="mic-toggle" aria-pressed={mic.enabled}
         aria-label={'本人转写：' + (mic.enabled ? '开' : '关')}
-        title={mic.enabled ? '关闭本人转写并释放麦克风' : '开启麦克风并向已配置的语音服务发送音频'}
+        data-tip={mic.enabled ? '关闭本人转写并释放麦克风' : '开启麦克风并向已配置的语音服务发送音频'}
         disabled={mic.busy} onClick={mic.toggle}>
       {mic.enabled ? <Mic/> : <MicOff/>}<span>本人转写：</span>{mic.enabled ? '开' : '关'}
     </button>}
     {start && <div className="segments">
-      <button title="完整" aria-label="完整" aria-pressed={state.layout === 'workbench'}
+      <button data-tip="完整" aria-label="完整" aria-pressed={state.layout === 'workbench'}
           onClick={() => void control('workbench')}><Columns3/><span>完整</span></button>
-      <button title="精简" aria-label="精简" aria-pressed={state.layout === 'compact'}
+      <button data-tip="精简" aria-label="精简" aria-pressed={state.layout === 'compact'}
           onClick={() => void control('compact')}><RectangleHorizontal/><span>精简</span></button>
     </div>}
-    <button title="折叠 / 展开 · Ctrl+Alt+M" aria-label={collapsed ? '展开' : '折叠'}
+    <button data-tip="折叠 / 展开 · Ctrl+Alt+M" aria-label={collapsed ? '展开' : '折叠'}
         onClick={() => void control('collapse')}>
       {collapsed ? <ChevronsUpDown/> : <ChevronsDownUp/>}<span>{collapsed ? '展开' : '折叠'}</span>
     </button>
-    <button className="danger" aria-label="紧急停止" title="紧急停止 · Ctrl+Alt+X"
+    <button className="danger" aria-label="紧急停止" data-tip="紧急停止 · Ctrl+Alt+X"
         onClick={() => void control('emergency')}><ShieldAlert/><span>紧急停止</span></button>
-    {end && <button className="finish" title="结束面试" aria-label="结束面试"
+    {end && <button className="finish" data-tip="结束面试" aria-label="结束面试"
         disabled={busy} onClick={end}><Square/><span>结束面试</span></button>}
-    {interview && !collapsed && <CaptureBar sessionId={interview.session.sessionId}
+    {interview && !collapsed && <CaptureBar
         passThrough={state.passThrough} manualBusy={interview.session.questions.some(q =>
           q.triggerSource !== 'auto' && q.versions.at(-1)?.answers.at(-1)?.status === 'running')}/>}
   </WindowBar>;
@@ -143,8 +146,11 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
     return [...session.segments, ...partials].sort((a, b) => a.startMs - b.startMs);
   }, [session.segments, session.partials, mic?.trackEpoch, mic?.status]);
   const demoAllowed = !startingAudio && !enabled && !trackActive(system) && !segments.length;
-  const self = <TranscriptPanel source="mic" track={mic} segments={segments}/>;
+  const self = <MicTranscript track={mic} segments={segments}/>;
   const actions = useQuestionActions(id, ending || !online || !connected || session.status !== 'active');
+  const selection = useTranscriptSelection(segments, demoAllowed, actions.ask);
+  // 固定或回看旧题时，两处追问必须同时指向界面显示的题目。
+  const current = session.questions.find(q => q.questionId === actions.selected) ?? session.questions.at(-1);
 
   useEffect(() => {
     const resize = () => setWide(window.innerWidth >= 1100);
@@ -243,12 +249,14 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
         (compact ? 'compact' : three ? 'three' : 'two')}>
       {/* 精简布局只隐藏左侧面板，避免丢失已选但尚未发送的片段。 */}
       <aside hidden={compact}>
-        <TranscriptPanel source="system" track={system} translations={session.translations} segments={segments} demoAllowed={demoAllowed}
-            disabled={actions.blocked || actions.edit !== undefined} ask={actions.ask}/>
+        <TranscriptPanel track={system} translations={session.translations} lines={selection.lines}
+            currentQuestionId={current?.questionId} selection={selection}
+            disabled={actions.blocked || actions.edit !== undefined}/>
         {!three && self}
         {wide && folded && <button onClick={() => setFolded(false)}><Maximize2/>展开本人栏</button>}
       </aside>
-      <QuestionPanel state={state} session={session} actions={actions} error={error || settingError || micError || audioWarning}/>
+      <QuestionPanel state={state} session={session} actions={actions} current={current}
+          selection={selection} error={error || settingError || micError || audioWarning}/>
       {three && <aside>{self}
         <button onClick={() => setFolded(true)}><PanelRightClose/>收起本人栏</button>
       </aside>}

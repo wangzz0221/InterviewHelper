@@ -123,11 +123,13 @@ class VectorIndex:
         selected = [d for d in live if not cloud or d.cloud_consent]
         self._versions = [d.version_id for d in selected]
         # 重叠上下文、重复表头也会计费，应按实际将发送的分块估算，而非原文件长度。
-        estimated = self.store.db.execute(
-            "SELECT coalesce(sum(length(text)),0) FROM chunks "
-            "WHERE version_id IN (SELECT value FROM json_each(?))",
+        estimated, requests = self.store.db.execute(
+            "SELECT coalesce(sum(length(coalesce(x.embedding_text,c.text)) + "
+            "length(coalesce(x.question,''))),0),count(*)+count(nullif(x.question,'')) "
+            "FROM chunks c LEFT JOIN chunk_context x USING(chunk_id) "
+            "WHERE c.version_id IN (SELECT value FROM json_each(?))",
             (json.dumps(self._versions),),
-        ).fetchone()[0]
+        ).fetchone()
         return {
             "previewId": self._ticket,
             "mode": self.adapter.fingerprint.mode,
@@ -139,7 +141,7 @@ class VectorIndex:
                 d.wire() for d in live if not d.cloud_consent
             ],
             "estimatedChars": estimated,
-            "estimatedChunks": sum(d.chunk_count for d in selected),
+            "estimatedChunks": requests,
             "warning": "将向所选服务发送授权分块，可能产生费用"
             if cloud
             else "仅本机处理",
@@ -221,7 +223,8 @@ class VectorIndex:
                     return
                 # 批量跨文档填满 16 块，但只能从预览冻结集合与实时授权的交集中取。
                 rows = db.execute(
-                    "SELECT c.rowid,c.chunk_id,c.text FROM chunks c "
+                    "SELECT c.rowid,c.chunk_id,coalesce(x.embedding_text,c.text),x.question "
+                    "FROM chunks c LEFT JOIN chunk_context x USING(chunk_id) "
                     "JOIN document_versions v USING(version_id) JOIN documents d USING(document_id) "
                     "WHERE c.version_id IN (SELECT value FROM json_each(?)) AND c.rowid>? "
                     "AND v.parse_status!='revoked' AND d.deleted=0 AND (?=0 OR d.cloud_consent=1) "
@@ -230,11 +233,22 @@ class VectorIndex:
                 ).fetchall()
                 if not rows:
                     break
+                # 问题和正文分别编码，仍以 16 条输入为云端上限，避免超出预览范围。
+                inputs = []
+                batch = []
+                for row in rows:
+                    if cloud and len(inputs) + 1 + bool(row[3]) > 16:
+                        break
+                    batch.append(row)
+                    inputs.append(row[2])
+                    if row[3]:
+                        inputs.append(row[3])
+                rows = batch
                 cursor = rows[-1][0]
                 if isinstance(adapter, CloudOpenAiEmbedding):
-                    vectors = await adapter.embed_batch([row[2] for row in rows])
+                    vectors = await adapter.embed_batch(inputs)
                 else:
-                    vectors = [await adapter.embed(rows[0][2])]
+                    vectors = [await adapter.embed(text) for text in inputs]
                 if generation != self.building:
                     return
                 # 网络等待不持锁。即使传输层吞掉取消，也要在写成员前再次逐块验权。
@@ -248,14 +262,24 @@ class VectorIndex:
                 ).fetchone()[0]
                 if count != len(ids):
                     raise ValueError("建库授权已变化")
-                for chunk_id, values in zip(ids, vectors, strict=True):
-                    vector = normalize(values, fp.dimension)
+                if len(vectors) != len(inputs):
+                    raise ValueError("向量数量不符")
+                output = iter(vectors)
+                for row in rows:
+                    chunk_id = row[1]
+                    vector = normalize(next(output), fp.dimension)
                     if not fp.dimension:
                         fp = replace(fp, dimension=len(vector))
                     db.execute(
                         "INSERT INTO index_members VALUES(?,?,?)",
                         (generation, chunk_id, array("f", vector).tobytes()),
                     )
+                    if row[3]:
+                        question = normalize(next(output), fp.dimension)
+                        db.execute(
+                            "INSERT INTO question_vectors VALUES(?,?,?)",
+                            (generation, chunk_id, array("f", question).tobytes()),
+                        )
                     processed += 1
             if not processed:
                 raise ValueError("无可用分块")

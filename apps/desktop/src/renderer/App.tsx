@@ -8,8 +8,9 @@ import type {RuntimeInfo, SessionInfo, Snapshot} from '@shida/contracts';
 import type {Binding, WindowState} from '../bridge';
 import {AppearanceControls, AppearanceRoot, PassThroughControl, WindowBar} from './Appearance';
 import {LibraryPage} from './LibraryPage';
-import {PackagesPage} from './PackagesPage';
+import {PackagesPage, type PackageGuard} from './PackagesPage';
 import './m3.css';
+import './management.css';
 import {History} from './History';
 import type {TrackChoice} from './AudioSetup';
 import {Preparation, Settings} from './Panels';
@@ -27,6 +28,16 @@ const upcoming = {
 export function App() {
   const api = window.shida;
   const [page, navigate] = useState<Page>('首页');
+  const packageGuard = useRef<PackageGuard>(null);
+  function switchPage(name: Page) {
+    if (page === name) return;
+    const proceed = () => {
+      if (name === '面试准备') selectPackage('');
+      navigate(name);
+    };
+    if (packageGuard.current) packageGuard.current.leave(proceed);
+    else proceed();
+  }
   const [packageId, selectPackage] = useState('');
   const [font, setFont] = useState(15);
   const [keys, setKeys] = useState<Binding[]>([]);
@@ -55,7 +66,12 @@ export function App() {
       setState(next);
     }
     const offWindow = api.onWindow(update);
-    const offRuntime = api.onRuntime(setRuntime);
+    const offRuntime = api.onRuntime(next => {
+      setRuntime(next);
+      if (!next && stopped.current) {
+        setNotice('紧停未收到服务确认，已请求关闭受管进程。请核对设备状态，重新启动拾答后再开始。');
+      }
+    });
     void api.windowState().then(update);
     void api.hotkeys().then(setKeys);
     void api.runtime().then(setRuntime);
@@ -129,39 +145,37 @@ export function App() {
           <strong className="brand"><AudioLines size={22}/>拾答</strong>
           <span className="subtle">面试助手</span>
           <div className="spacer"/>
-          {conflict.length > 0 && <button className="warning" onClick={() => navigate('设置')}>
+          {conflict.length > 0 && <button className="warning" onClick={() => switchPage('设置')}>
             热键冲突：{conflict.map(key => key.label).join('、')}</button>}
           {state.passThrough && <span className="pass-note">工具条可点 · 正文穿透中</span>}
           <AppearanceControls/>
           <PassThroughControl enabled={state.passThrough}/>
           <span className={runtime ? 'online' : 'offline'}>本机服务{runtime ? '已连接' : '未连接'}</span>
-          <button title="最小化" onClick={() => void api.control('minimize')}><Minus/></button>
-          <button title="最大化 / 还原" onClick={() => void api.control('maximize')}><Square/></button>
-          <button title="隐藏到托盘" onClick={() => void api.control('hide')}><X/></button>
+          <button aria-label="最小化" data-tip="最小化" onClick={() => void api.control('minimize')}><Minus/></button>
+          <button aria-label="最大化 / 还原" data-tip="最大化 / 还原" onClick={() => void api.control('maximize')}><Square/></button>
+          <button aria-label="隐藏到托盘" data-tip="隐藏到托盘" onClick={() => void api.control('hide')}><X/></button>
         </WindowBar>}
       <div className="shell" hidden={collapsed}>
         <nav aria-label="主导航">
           {(Object.keys(navigation) as Page[]).map(name => {
             const Icon = navigation[name];
             return <button key={name} aria-current={name === page ? 'page' : undefined}
-                onClick={() => {
-                  if (name === '面试准备') selectPackage('');
-                  navigate(name);
-                }}><Icon/>{name}</button>;
+                onClick={() => switchPage(name)}><Icon/>{name}</button>;
           })}
           <div className="spacer"/>
-          <small>拾答 M4 · 截图解题</small>
+          <small>拾答 M4.4.2</small>
         </nav>
         <main>
           {notice && <div role="status" className="notice">{notice}
             <button onClick={() => setNotice('')}>知道了</button></div>}
           {page === '首页' && <History rows={sessions} prepare={() => prepare()}
+              removed={ids => setSessions(rows => rows.filter(row => !ids.has(row.sessionId)))}
               refresh={() => setRefresh(n => n + 1)}/>}
           {page === '面试准备' && <Preparation initialPackageId={packageId} key={epoch} online={!!runtime}
               settings={() => navigate('设置')} onStart={start}/>}
           {page === '设置' && <Settings {...{keys, state, runtime, font, setFont}}/>}
           {page === '知识库' && <LibraryPage key={epoch}/>}
-          {page === '面试包' && <PackagesPage key={epoch} prepare={prepare}/>}
+          {page === '面试包' && <PackagesPage ref={packageGuard} epoch={epoch} prepare={prepare}/>}
           {page === '笔试' &&
             <section className="page"><h1>{page}</h1><div className="empty">
               <h2>截图解题</h2><p>{upcoming[page]}</p>

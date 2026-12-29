@@ -15,7 +15,7 @@ from shida_core.interview.generation import AnswerEngine
 from shida_core.interview.live import LiveAnswerBuffer
 from shida_core.interview.translation import TranslationWorker
 from shida_core.packages.manager import PackageManager, correct_hotwords
-from shida_core.providers.openai_llm import LlmConfig, OpenAiCompatibleStreamAdapter
+from shida_core.providers.openai_llm import OpenAiCompatibleStreamAdapter
 from shida_core.providers.registry import Capability
 from shida_core.rag.library import Library
 from shida_core.sessions.detection import prepare
@@ -38,7 +38,8 @@ class SessionCoordinator:
         self.changed = asyncio.Event()
         self.providers = self.library.providers
         self.answers = AnswerEngine(
-            self.store, self.live, self.providers, self.packages, lambda: self.epoch, self._notify
+            self.store, self.live, self.providers, self.packages,
+            lambda: self.epoch, self._notify, lambda: self._ending,
         )
         self.detector = QuestionDetector(self._detected)
         self.translator = TranslationWorker(
@@ -67,12 +68,14 @@ class SessionCoordinator:
         self._ending = True
         await self.detector.close()
         await self.library.downloader.cancel()
+        await self.library.organizer.close()
         await self.translator.close()
         self.library.index.cancel_rebuild()
         if self.library.index.job:
             await asyncio.gather(self.library.index.job, return_exceptions=True)
         await self.tracks.close()
         await self.scheduler.close()
+        await self.providers.aclose()
         for tid in list(self.live.running):
             self.live.discard(tid)
         self.store.db.close()
@@ -172,7 +175,7 @@ class SessionCoordinator:
             raise m.CommandError(m.ErrorCode.CONFLICT, "命令标识已用于其他参数")
         if not prior:
             return None
-        saved = m.CommandReceipt.model_validate_json(prior["receipt"])
+        saved = self._read_receipt(prior["receipt"])
         if isinstance(cmd, (m.AskCommand, m.EditCommand, m.RetryCommand)):
             # 旧库没有调度标记，仍按原摘要重放。新库即使摘要相同也禁止在
             # 同一个 commandId 下把显式默认模拟改成收费生成，反向同理。
@@ -186,27 +189,34 @@ class SessionCoordinator:
                 raise m.CommandError(m.ErrorCode.CONFLICT, "命令调度方式不一致")
         return saved
 
-    def configure_vision(self, config: LlmConfig) -> None:
-        """接收方指纹变化时先撤销授权，事务失败也不能暴露新端点。"""
-        prior = self.providers.model(Capability.VISION)
-        with self.store.transaction() as db:
-            candidate = self.providers.vision_candidate(config)
-            if (prior.base_url, prior.model) != (candidate.base_url, candidate.model):
-                db.execute(
-                    "UPDATE session_grants SET revoked_at=CURRENT_TIMESTAMP "
-                    "WHERE capability='vision_cloud' AND revoked_at IS NULL "
-                    "AND session_id IN (SELECT session_id FROM sessions WHERE status='active')"
-                )
-        self.providers.install_vision(candidate)
+    def _read_receipt(self, raw: str) -> m.CommandReceipt:
+        """幂等重放保留原始身份和游标，但不能绕过回执产生之后的资料撤销。"""
+        receipt = m.CommandReceipt.model_validate_json(raw)
+        result = receipt.result
+        if receipt.session_id and isinstance(result, (m.TaskInfo, m.QuestionCandidate)):
+            # 多数受理回执只含流坐标，避免一次幂等重放就遍历全库授权。
+            items = result.citations if isinstance(result, m.TaskInfo) else result.evidence_preview
+            if not items:
+                return receipt
+            allowed = set(self.store.session_scope(receipt.session_id))
+            if isinstance(result, m.TaskInfo):
+                for item in result.citations:
+                    if item.version_id not in allowed:
+                        item.redact()
+            else:
+                result.evidence_preview = [
+                    item for item in result.evidence_preview if item.version_id in allowed
+                ]
+        return receipt
 
     def receipt(self, command_id: str) -> m.CommandReceipt:
         """回执保持原始提交号，不重放任何副作用。"""
         row = self.store.db.execute(
             "SELECT receipt FROM command_receipts WHERE command_id=?", (command_id,)
         ).fetchone()
-        if not row:
+        if not row or row[0] == "{}":
             raise m.CommandError(m.ErrorCode.NOT_FOUND, "命令回执不存在", 404)
-        return m.CommandReceipt.model_validate_json(row[0])
+        return self._read_receipt(row[0])
 
     def submit_visual(self, batch: m.VisualSubmission) -> m.CommandReceipt:
         """两重去重均在抢占之前完成，图像只通过提交后计划交给协程。"""

@@ -11,7 +11,7 @@ import {App} from '../src/renderer/App';
 import {configuredAsr} from './audioFixtures';
 
 const runtime: RuntimeInfo = {
-  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 5,
+  status: 'ready', serviceEpoch: 'epoch', schemaVersion: 6,
   protocolVersion: '1.0', capabilities: ['mockStream'],
 };
 
@@ -41,7 +41,7 @@ export function snapshot(questions: Question[] = []): Snapshot {
 export function delta(s: Snapshot, value: string) {
   const answer = s.questions[0].versions[0].answers[0];
   return {kind: 'delta', event: {
-    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 5,
+    type: 'Answer.Delta', eventId: 'event', serviceEpoch: s.serviceEpoch, schemaVersion: 6,
     sessionId: s.sessionId, occurredAt: s.startedAt, committedSeq: s.committedSeq + 1,
     payload: {...answer, delta: value, deltaSeq: answer.deltaSeq + 1},
   }} satisfies Extract<StreamUpdate, {kind: 'delta'}>;
@@ -82,13 +82,14 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
   });
   const rows = live ? [live, ...records] : records;
   window.shida = {
+    copyText: vi.fn(async (_text: string) => {}),
     capture: vi.fn(), codingWidth: vi.fn(), selectDisplay: vi.fn(),
     captureState: vi.fn(async () => ({phase: 'idle' as const, targetDisplayId: 1, displayNeedsConfirm: false,
       mode: 'single' as const, queuedCount: 0, maxCount: 4 as const, held: false, message: ''})),
     displays: vi.fn(async () => [{id: 1, label: '屏 1', primary: true, width: 1920, height: 1080, scaleFactor: 1}]),
     onCapture: vi.fn(() => () => {}),
-    visionStatus: vi.fn(async () => ({configured: false, preset: 'qwen' as const,
-      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen2.5-vl-72b-instruct'})),
+    visionStatus: vi.fn(async () => ({configured: false, preset: 'deepseek' as const,
+      baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash'})),
     saveVisionConfig: vi.fn(), clearVisionConfig: vi.fn(), probeVision: vi.fn(),
     probeAsr: vi.fn(), openBgeModelPage: vi.fn(),
     modelDownloadStatus: vi.fn(async () => ({state: 'idle' as const, downloadedBytes: 0,
@@ -96,13 +97,14 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
     startModelDownload: vi.fn(), cancelModelDownload: vi.fn(),
     llmStatus: vi.fn(async () => ({configured: false, preset: 'deepseek' as const,
       baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat'})),
-    saveLlmConfig: vi.fn(), clearLlmConfig: vi.fn(), probeLlm: vi.fn(),
+    saveLlmConfig: vi.fn(), clearLlmConfig: vi.fn(), probeLlm: vi.fn(), listLlmModels: vi.fn(async () => []),
     embeddingStatus: vi.fn(async () => ({mode: 'local' as const, activeRetrievalMode: 'fts_only' as const,
       localModelDir: '', localModelReady: false, localStatusMessage: '', cloudConfigured: false,
       cloudEndpoint: '', cloudModel: '', indexedChunkCount: 0, pendingChunkCount: 0})),
     saveEmbeddingConfig: vi.fn(), clearEmbeddingConfig: vi.fn(), pickLocalDir: vi.fn(),
     listDocuments: vi.fn(async () => []), importTextDocument: vi.fn(), pickAndImportDocument: vi.fn(),
     getDocumentDetail: vi.fn(), setDocumentConsent: vi.fn(), revokeDocument: vi.fn(), deleteDocument: vi.fn(),
+    organizeDocument: vi.fn(), structureAction: vi.fn(),
     previewIndexRebuild: vi.fn(), rebuildIndex: vi.fn(), cancelIndexRebuild: vi.fn(), searchLibrary: vi.fn(),
     listPackages: vi.fn(async () => []), getPackage: vi.fn(), createPackage: vi.fn(), updatePackage: vi.fn(),
     duplicatePackage: vi.fn(), deletePackage: vi.fn(), analyzePackage: vi.fn(),
@@ -118,6 +120,7 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
       accelerator: 'CommandOrControl+Shift+I'}],
     onRuntime: () => () => {},
     onWindow: vi.fn((callback: (next: WindowState) => void) => { changed = callback; return () => {}; }),
+    deleteSessions: vi.fn(async ids => ({deleted: ids.length})),
     sessions: async () => rows, snapshot: async id => rows.find(row => row.sessionId === id)!,
     command: command as unknown as DesktopApi['command'],
     subscribe: (_id, callback) => {
@@ -132,3 +135,14 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
 
 export const button = (name: string) => screen.getByRole('button', {name});
 export const click = (name: string) => fireEvent.click(button(name));
+
+/** 点击打开纯 DOM 隐身下拉框并按值或显示文本选择对应项。 */
+export function selectOption(target: HTMLElement | string, valueOrLabel: string) {
+  const trigger = typeof target === 'string' ? screen.getByLabelText(target) : target;
+  if (trigger.getAttribute('value') === valueOrLabel) return;
+  fireEvent.click(trigger);
+  const option = screen.getAllByRole('option').find(item =>
+    item.getAttribute('data-value') === valueOrLabel || item.textContent === valueOrLabel);
+  if (!option) throw new Error('未找到下拉选项: ' + valueOrLabel);
+  fireEvent.click(option);
+}

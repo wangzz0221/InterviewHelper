@@ -12,6 +12,21 @@ from shida_core.providers.openai_llm import Timeouts
 from shida_core.providers.registry import Capability
 
 
+def test_flash_live_only(client: TestClient, sid: str) -> None:
+    """同一模型在实时问答和翻译关闭思考，离线调用不继承该请求参数。"""
+    calls = install(client, model="deepseek-flash")
+    send(client, "Session.SetMode", sid, {"triggerMode": "manual"})
+    send(client, "Question.Ask", sid, {"text": "请解释哈希表"})
+    assert answer(client, sid)["status"] == "completed"
+    send(client, "Translation.SetEnabled", sid, {"enabled": True})
+    emit(client, sid, "第一条")
+    wait(lambda: len(calls) == 2)
+    client.portal.call(client.app.state.core.llm.complete, [{"role": "user", "content": "分析"}])
+    assert [body.get("thinking") for body in calls] == [
+        {"type": "disabled"}, {"type": "disabled"}, None,
+    ]
+
+
 def test_priority(client: TestClient, sid: str) -> None:
     """HARD-06：挂起首条翻译，第二条等待，回答仍能立即完成。"""
     blocked = Delayed()

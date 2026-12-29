@@ -614,6 +614,9 @@ def test_emergency_preempts_drain(
     with ThreadPoolExecutor(1) as pool:
         pending = pool.submit(send, client, "Session.End", sid, None, 409)
         wait_for(lambda: peer.closed)
+        rejected = send(client, "Question.Ask", sid, {"text": "迟到的新题"}, 409)
+        assert rejected["code"] == "SESSION_NOT_ACTIVE"
+        assert not snapshot(client, sid)["questions"]
         before = time.monotonic()
         send(client, "Session.EmergencyStop", sid)
         assert time.monotonic() - before < 0.8

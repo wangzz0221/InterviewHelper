@@ -3,12 +3,14 @@ import {type Ref, useImperativeHandle, useLayoutEffect, useRef, useState} from '
 
 export interface SecretKeyHandle {
   take(): string|undefined;
+  forCatalog(): string|undefined;
   clear(): void;
 }
 
 /** 父组件用服务地址作为 key，地址变更销毁旧输入；只有同一服务才能展示原掩码。 */
-export function SecretKeyInput({ref, label, maskedKey, disabled}: {
-  ref: Ref<SecretKeyHandle>; label: string; maskedKey?: string; disabled?: boolean;
+export function SecretKeyInput({ref, label, maskedKey, disabled, asr = false, onDraft}: {
+  ref: Ref<SecretKeyHandle>; label: string; maskedKey?: string; disabled?: boolean; asr?: boolean;
+  onDraft?: (filled: boolean) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [editing, edit] = useState(false);
@@ -20,18 +22,20 @@ export function SecretKeyInput({ref, label, maskedKey, disabled}: {
     edit(false);
   }
   useLayoutEffect(restore, [maskedKey]);
+  /** 读列表后仍可一次保存。明文只在原生密码框短暂停留，不写入组件状态。 */
+  function read(clear: boolean) {
+    const value = editing || !maskedKey ? input.current!.value : '';
+    if (clear) { restore(); onDraft?.(false); }
+    if (value.includes('•') || /[^\x21-\x7e]/.test(value)) {
+      throw new Error(asr ? 'ASR_INVALID' : 'MODEL_INVALID');
+    }
+    return value || undefined;
+  }
   useImperativeHandle(ref, () => ({
-    clear: restore,
-    take() {
-      const field = input.current!;
-      const value = editing || !maskedKey ? field.value : '';
-      restore();
-      if (value.includes('•') || /[^\x21-\x7e]/.test(value)) {
-        throw new Error(label === 'X-Api-Key' ? 'ASR_INVALID' : 'MODEL_INVALID');
-      }
-      return value || undefined;
-    },
-  }), [maskedKey, label, editing]);
+    clear() { restore(); onDraft?.(false); },
+    take: () => read(true),
+    forCatalog: () => read(false),
+  }), [maskedKey, asr, editing, onDraft]);
 
   return <label>{label}<input ref={input} type={maskedKey && !editing ? 'text' : 'password'}
       disabled={disabled} autoComplete="off" spellCheck={false}
@@ -40,6 +44,6 @@ export function SecretKeyInput({ref, label, maskedKey, disabled}: {
         if (!editing && maskedKey) currentTarget.value = '';
         edit(true);
       }}
-      onChange={() => edit(true)}
+      onChange={event => { edit(true); onDraft?.(!!event.currentTarget.value); }}
       onBlur={({currentTarget}) => { if (!currentTarget.value) restore(); }}/></label>;
 }

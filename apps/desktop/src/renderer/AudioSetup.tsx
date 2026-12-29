@@ -3,6 +3,7 @@ import type {AsrProviderStatus, AudioDevice, TrackSource} from '@shida/contracts
 import {useEffect, useState} from 'react';
 import type {AudioDevices} from '../bridge';
 import {asrMessage} from './AsrSettings';
+import {StealthSelect} from './StealthSelect';
 
 export interface TrackChoice {source: TrackSource; deviceId: string;}
 const sources = ['system', 'mic'] as const;
@@ -105,17 +106,19 @@ export function AudioSetup({audio, busy, invalidate, settings}: Props) {
               invalidate();
               audio.toggle(source, event.target.checked);
             }}/>{labels[source]}</label>
-        <select aria-label={source === 'system' ? '系统声设备' : '麦克风设备'}
+        <StealthSelect aria-label={source === 'system' ? '系统声设备' : '麦克风设备'}
             disabled={busy || loading || !enabled[source]} value={selected[source]}
-            onChange={event => {
+            onChange={next => {
               invalidate();
-              audio.setSelected({...selected, [source]: event.target.value});
-            }}>
-          {!selected[source] && <option value="">{list.length ? '未开启' : '暂无可用设备'}</option>}
-          {list.map(item => <option key={item.deviceId} value={item.deviceId}>
-            {item.name}{item.isDefault ? '（默认）' : ''}
-          </option>)}
-        </select>
+              audio.setSelected({...selected, [source]: next});
+            }}
+            options={[
+              ...(!selected[source] ? [{value: '', label: list.length ? '未开启' : '暂无可用设备'}] : []),
+              ...list.map(item => ({
+                value: item.deviceId,
+                label: item.name + (item.isDefault ? '（默认）' : ''),
+              })),
+            ]}/>
       </div>;
     })}
     {devices.message && <p className="warning">{devices.message}</p>}

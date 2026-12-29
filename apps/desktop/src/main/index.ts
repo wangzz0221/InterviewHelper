@@ -47,15 +47,7 @@ function run(): void {
   const capture = new CaptureCoordinator({
     displays: targets, grab: grabScreen, select: target => selector.select(target),
     closeSelector: () => selector.close(),
-    async permission(id) {
-      const [vision, session] = await Promise.all([core.vision.status(), core.snapshot(id)]);
-      if (session.status !== 'active') throw new Error('会话已结束');
-      const grant = session.grants.find(g => g.active && g.capability === 'vision_cloud');
-      const manualBusy = session.questions.some(q => q.triggerSource !== 'auto' &&
-        q.versions.at(-1)?.answers.at(-1)?.status === 'running');
-      return {configured: vision.configured, grant: grant?.grantVersion, manualBusy,
-        recipient: new URL(vision.baseUrl).host + ' (' + vision.model + ')'};
-    },
+    visionReady: () => core.visionReady(),
     submit: batch => core.submitVisual(batch),
     changed: state => {
       if (!contents.isDestroyed()) contents.send('capture:changed', state);
@@ -68,17 +60,19 @@ function run(): void {
   });
   const route = new SessionRoute(core, id => {
     capture.setSession(id);
-    const failed = keys.setSession(id ? action => { void capture.run(action); } : undefined);
+    const failed = keys.setSession(id ? action => { void capture.shortcut(action); } : undefined);
     if (failed.length) capture.clear('截图热键冲突 ' + failed.join('、'));
   });
   const manager = new WindowManager(win, screen, state => {
-    capture.setVisible(state.visible && !state.stopped && !win.isMinimized());
+    const available = !state.stopped && !win.isMinimized();
+    capture.setVisible(state.visible && available, !state.visible && available);
     if (!contents.isDestroyed()) contents.send('window:changed', state);
   }, () => route.stop());
   windows = manager;
   win.on('minimize', () => { capture.setVisible(false); manager.stopPointerTracking(); });
   win.on('restore', () => {
-    capture.setVisible(manager.snapshot().visible);
+    const {visible, stopped} = manager.snapshot();
+    capture.setVisible(visible && !stopped, !visible && !stopped);
     manager.syncPointerTracking();
   });
   win.on('closed', () => manager.stopPointerTracking());

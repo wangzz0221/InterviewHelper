@@ -10,17 +10,24 @@ export function targets(): Target[] {
   }));
 }
 
+const MAX_EDGE = 1600;
+
+/** 全屏直接向取屏器请求最终尺寸。选区坐标基于物理像素，必须保留原图到裁剪结束。 */
 export async function grabScreen(target: Target, area?: Rectangle): Promise<Frame> {
   const {width, height} = target;
-  const sources = await desktopCapturer.getSources({types: ['screen'], thumbnailSize: {width, height}});
-  // 仅平台完全未提供显示器标识时允许按序匹配，显式标识冲突必须失败。
+  const ratio = area ? 1 : Math.min(1, MAX_EDGE / Math.max(width, height));
+  const thumbnailSize = {
+    width: Math.max(1, Math.round(width * ratio)),
+    height: Math.max(1, Math.round(height * ratio)),
+  };
+  const sources = await desktopCapturer.getSources({types: ['screen'], thumbnailSize});
+  // 屏幕列表与截图源的顺序没有绑定关系，只有单屏且来源唯一时才允许缺少标识。
   const list = targets();
   const current = list.find(d => d.id === target.id);
   if (!current || current.width !== width || current.height !== height ||
       current.scaleFactor !== target.scaleFactor) throw new Error('目标屏已变化');
   const source = sources.find(s => s.display_id === String(target.id)) ??
-      (sources.every(s => !s.display_id) && sources.length === list.length ?
-        sources[list.findIndex(d => d.id === target.id)] : undefined);
+      (list.length === 1 && sources.length === 1 && !sources[0].display_id ? sources[0] : undefined);
   if (!source || source.thumbnail.isEmpty()) throw new Error('目标屏不可用');
   let image = source.thumbnail;
   if (area) {
@@ -36,16 +43,17 @@ export async function grabScreen(target: Target, area?: Rectangle): Promise<Fram
     }
   }
   const size = image.getSize();
-  if (Math.max(size.width, size.height) > 2048) {
-    image = image.resize(size.width >= size.height ? {width: 2048} : {height: 2048});
+  // 选区裁剪后或平台没有遵循缩略图请求时才需要二次缩放。
+  if (Math.max(size.width, size.height) > MAX_EDGE) {
+    image = image.resize(size.width >= size.height ? {width: MAX_EDGE} : {height: MAX_EDGE});
   }
-  return {...image.getSize(), png: image.toPNG()};
+  return {...image.getSize(), bytes: image.toJPEG(area ? 85 : 80), mimeType: 'image/jpeg'};
 }
 
 // 固定本地页面不插值任何服务端或用户文字，仅把最终矩形作为 Promise 结果传回。
 const page = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>html,body{margin:0;width:100%;height:100%;cursor:crosshair;overflow:hidden;user-select:none}
+<style>html,body{margin:0;width:100%;height:100%;cursor:default;overflow:hidden;user-select:none}
 div{position:fixed;box-sizing:border-box;border:1.5px solid #2fa9ff;display:none;
 color:white;text-shadow:0 1px 3px #111;font:13px sans-serif;white-space:nowrap}</style><div></div>`;
 

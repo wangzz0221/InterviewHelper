@@ -101,7 +101,7 @@ async def _crash(directory: Path) -> None:
     sid = core.execute(m.SetupCommand(
         type="Session.Start", command_id="start", payload=m.SessionConfig()
     )).session_id
-    core.providers.configure(Capability.CHAT, LlmConfig(api_key="synthetic-test"))
+    await core.providers.configure(Capability.CHAT, LlmConfig(api_key="synthetic-test"))
     sent = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -200,7 +200,7 @@ def test_legacy(tmp_path: Path, version: int) -> None:
     try:
         assert [r[0] for r in store.db.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
-        )] == [1, 2, 3, 4, 5]
+        )] == [1, 2, 3, 4, 5, 6]
         snap = store.snapshot("s", "new")
         assert snap.committed_seq == 1 and not snap.grants
         question = snap.questions[0].versions[0]

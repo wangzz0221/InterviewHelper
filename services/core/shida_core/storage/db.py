@@ -270,6 +270,30 @@ COMMIT;
 """
 
 
+_MIGRATE_V6 = """
+BEGIN IMMEDIATE;
+-- 原件和面试包绑定不随整理改变。结构修订与历史证据快照分别保存。
+CREATE TABLE document_structures(
+    version_id TEXT PRIMARY KEY REFERENCES document_versions ON DELETE CASCADE,
+    revision INTEGER NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL,
+    nodes TEXT NOT NULL, mode TEXT NOT NULL
+);
+CREATE TABLE chunk_context(
+    chunk_id TEXT PRIMARY KEY REFERENCES chunks ON DELETE CASCADE,
+    point_id TEXT NOT NULL, question TEXT NOT NULL, embedding_text TEXT NOT NULL
+);
+CREATE INDEX point_members ON chunk_context(point_id);
+CREATE VIRTUAL TABLE outline_fts USING fts5(chunk_id UNINDEXED, search_tokens);
+CREATE TABLE question_vectors(
+    generation_id TEXT NOT NULL, chunk_id TEXT NOT NULL, vector_blob BLOB NOT NULL,
+    PRIMARY KEY(generation_id,chunk_id),
+    FOREIGN KEY(generation_id,chunk_id) REFERENCES index_members ON DELETE CASCADE
+);
+INSERT INTO schema_migrations(version) VALUES(6);
+COMMIT;
+"""
+
+
 def now() -> str:
     """事件和会话统一使用带时区的 UTC 时间。"""
     return datetime.now(UTC).isoformat()
@@ -412,7 +436,7 @@ class SQLiteWriter:
                     "INSERT INTO schema_migrations(version) VALUES (3)"
                 )
             version = 3
-        if version in (3, 4, 5):
+        if 3 <= version <= m.SCHEMA_VERSION:
             # M3.1 保持 v3 版本号。旧 v3 不会走 v2 脚本，因此按实际列补丁升级。
             # DDL、视图和旧回执同事务提交，不能改变摘要，也不能以当前快照替换旧回执。
             columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
@@ -436,6 +460,8 @@ class SQLiteWriter:
                 self.db.executescript(_MIGRATE_V4)
             if version < 5:
                 self.db.executescript(_MIGRATE_V5)
+            if version < 6:
+                self.db.executescript(_MIGRATE_V6)
         elif version != m.SCHEMA_VERSION:
             raise RuntimeError("不支持的数据库版本")
 
@@ -457,7 +483,26 @@ class SQLiteWriter:
                 "INSERT INTO session_grants VALUES(?,?,?,?,?,NULL)",
                 (sid, cap, version, epoch, stamp),
             )
+        elif cap == "vision_cloud" and version == 0:
+            # 首次操作就是撤销时也要留下记录，否则会被误判为从未设置的默认许可。
+            self.db.execute(
+                "INSERT OR IGNORE INTO session_grants VALUES(?,?,?,?,?,?)",
+                (sid, cap, 0, epoch, stamp, stamp),
+            )
         return m.GrantResult(capability=cap, grant_version=version, active=payload.enabled)
+
+    def vision_allowed(self, sid: str, epoch: str, version: int = 0) -> bool:
+        """活动场次默认允许。显式撤销优先，旧客户端指定正版本时仍校验版本。"""
+        row = self.db.execute(
+            "SELECT g.grant_version, g.revoked_at FROM sessions s "
+            "LEFT JOIN session_grants g ON s.session_id=g.session_id "
+            "AND g.capability='vision_cloud' AND g.service_epoch=? "
+            "WHERE s.session_id=? AND s.status='active' ORDER BY g.grant_version DESC LIMIT 1",
+            (epoch, sid),
+        ).fetchone()
+        return bool(row and row["revoked_at"] is None and (
+            row["grant_version"] is None or version == 0 or version == row["grant_version"]
+        ))
 
     def grant_active(
         self, sid: str, capability: m.GrantCapability, epoch: str
@@ -821,6 +866,11 @@ class SQLiteWriter:
             (payload.text, cmd.session_id, payload.segment_id),
         ).fetchone()
         segment = segment_info(updated)
+        # 旧译文属于修订前的原句，修订不能沿用旧结果，也不得自动触发付费重译。
+        self.db.execute(
+            "DELETE FROM segment_translations WHERE session_id=? AND segment_id=?",
+            (cmd.session_id, payload.segment_id),
+        )
         self._revision(segment, "user")
         append_event(
             self.db,

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PureWindowsPath
+from typing import Literal
 from zipfile import ZipFile
 
 from shida_core import models as m
@@ -16,9 +17,9 @@ SPARSE = "部分或全部页面文字稀少（扫描页待核验/需本地 OCR�
 class ImportDocument(m.WireModel):
     """文本和 base64 二选一；文件名只用于展示和选择解析器。"""
 
-    file_name: str = "粘贴.md"
+    file_name: str = "粘贴.txt"
     title: str = ""
-    doc_kind: m.DocKind = "knowledge"
+    doc_kind: m.DocKind | Literal["auto"] = "knowledge"
     text: str | None = None
     content_base64: str | None = None
     cloud_consent: bool = False

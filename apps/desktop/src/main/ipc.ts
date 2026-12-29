@@ -1,6 +1,8 @@
 /** 单业务窗只接受自身顶层文档的请求；敏感异常不得通过 IPC 序列化。 */
 import {randomUUID} from 'node:crypto';
-import {BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
+import {
+  BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents,
+} from 'electron';
 import type {CaptureCoordinator} from './captureCoordinator';
 import type {CaptureAction, DesktopApi, ManagementApi} from '../bridge';
 import {extensions, validId} from './management';
@@ -49,14 +51,31 @@ export class SessionRoute {
   }
 
   private async cancel(id: string): Promise<void> {
+    // 紧停不沿用普通 HTTP 命令的等待预算。若服务没有明确确认，立即关闭本实例
+    // 托管的进程树。不能根据一次健康探测就推断采集已停止。
+    let deadline: ReturnType<typeof setTimeout>|undefined;
     try {
-      await this.core.command({
-        type: 'Session.EmergencyStop', sessionId: id, commandId: randomUUID(), payload: {},
-      });
-      if (this.active === id) this.active = undefined;
+      const commandId = randomUUID();
+      const receipt = await Promise.race([
+        this.core.command<'Session.EmergencyStop'>({
+          type: 'Session.EmergencyStop', sessionId: id, commandId, payload: {},
+        }),
+        new Promise<never>((_, reject) => {
+          deadline = setTimeout(() => reject(new Error('停止超时')), 1200);
+        }),
+      ]);
+      if (receipt.code !== 'OK' || receipt.commandId !== commandId || receipt.sessionId !== id ||
+          receipt.result.sessionId !== id || receipt.result.status !== 'stopped') {
+        throw new Error('未确认停止');
+      }
+    } catch {
+      await this.core.close(true);
+      return;
     } finally {
-      await this.core.check();
+      clearTimeout(deadline);
+      if (this.active === id) this.active = undefined;
     }
+    await this.core.check();
   }
 
   async execute(command: CommandEnvelope<BusinessType>,
@@ -115,12 +134,11 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
     });
   }
 
-  handle('vision:status', () => core.vision.status());
-  handle<Parameters<DesktopApi['saveVisionConfig']>[0]>('vision:save', async input => {
-    capture?.clear();
-    return core.vision.save(input);
-  });
-  handle('vision:clear', () => { capture?.clear(); return core.vision.clear(); });
+  handle('vision:status', async () => ({...await core.vision.status(), sharedKey: core.vision.sharedKey}));
+  handle<Parameters<DesktopApi['saveVisionConfig']>[0]>('vision:save', input =>
+    capture ? capture.changeVision(() => core.vision.save(input)) : core.vision.save(input));
+  handle('vision:clear', () =>
+    capture ? capture.changeVision(() => core.vision.clear()) : core.vision.clear());
   handle('vision:probe', () => core.probeVision());
   handle('capture:state', () => capture?.state());
   handle('capture:displays', () => capture?.displays());
@@ -135,6 +153,11 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
     if (!route.active || windows.snapshot().stopped || !validId(input.questionId)) return;
     if (input.restore === true) windows.restoreCodingWidth();
     else windows.setCodingWidth(input.expand === true, input.questionId);
+  });
+  // 只允许受信顶层页面写入有界纯文本，不将剪贴板内容或句柄返回给渲染进程。
+  handle('clipboard:writeText', text => {
+    if (typeof text !== 'string' || text.length > 524288) throw new Error('复制内容无效');
+    clipboard.writeText(text);
   });
   handle('window:state', () => windows.snapshot());
   handle<WindowAction>('window:control', action => windows.control(action));
@@ -164,8 +187,12 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
     openBgeModelPage: () => shell.openExternal(BGE_MODEL_URL),
     ...core.management,
     llmStatus: () => core.llm.status(),
-    saveLlmConfig: input => core.llm.save(input),
-    clearLlmConfig: () => core.llm.clear(),
+    saveLlmConfig: input => {
+      if (!input) throw new CredentialError('MODEL_INVALID');
+      return core.llm.saveGeneration(core.vision, input, update => capture ? capture.changeVision(update) : update());
+    },
+    clearLlmConfig: () => core.llm.saveGeneration(core.vision, undefined,
+        update => capture ? capture.changeVision(update) : update()),
     embeddingStatus: () => core.embedding.status(),
     saveEmbeddingConfig: input => core.embedding.save(input),
     clearEmbeddingConfig: () => core.embedding.clear(),
@@ -177,7 +204,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
       // TypeScript 类型不能替代 IPC 运行时校验；含路径或字节的请求在打开窗口之前拒绝。
       if (!input || Object.keys(input).some(key => !['docKind', 'title', 'cloudConsent', 'bindPackageId'].includes(key)) ||
           (input.bindPackageId !== undefined && !validId(input.bindPackageId)) ||
-          !['resume', 'project', 'jd', 'knowledge', 'qa'].includes(input.docKind) ||
+          !['auto', 'resume', 'project', 'jd', 'knowledge', 'qa'].includes(input.docKind) ||
           (input.title !== undefined && typeof input.title !== 'string') ||
           (input.cloudConsent !== undefined && typeof input.cloudConsent !== 'boolean')) {
         throw new CredentialError('FILE_INVALID');
@@ -195,6 +222,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('llm:save', api.saveLlmConfig);
   handle('llm:clear', api.clearLlmConfig);
   handle('llm:probe', api.probeLlm);
+  handle('llm:models', api.listLlmModels);
   handle('embedding:status', api.embeddingStatus);
   handle('embedding:save', api.saveEmbeddingConfig);
   handle('embedding:clear', api.clearEmbeddingConfig);
@@ -203,6 +231,8 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('library:importText', api.importTextDocument);
   handle('library:pickAndImport', api.pickAndImportDocument);
   handle('library:detail', api.getDocumentDetail);
+  handle('library:organize', api.organizeDocument);
+  handle('library:structureAction', api.structureAction);
   handle('library:consent', api.setDocumentConsent);
   handle('library:revoke', api.revokeDocument);
   handle('library:delete', api.deleteDocument);
@@ -220,6 +250,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('prompts:get', api.getPrompts);
   handle('prompts:save', api.savePrompts);
   handle('prompts:preview', api.previewPrompts);
+  handle('history:delete', api.deleteSessions);
   handle('core:sessions', async () => {
     const rows = await core.sessions();
     // 启动回执超时后仍可能已经落库；先让紧停能路由到实际会话，再交给界面显示。
@@ -240,6 +271,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
         id !== route.active || windows.snapshot().stopped) return;
     core.subscribe(id, update => {
       if (!contents.isDestroyed()) contents.send('core:update', update);
+      capture?.observe(update);
     });
   });
   ipcMain.on('core:unsubscribe', (event, id: unknown) => {

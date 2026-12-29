@@ -4,15 +4,59 @@
 .m3 .row, .candidate .row, .question .row { flex-wrap: wrap; }
 .m3 .row { margin-block: 12px; }
 .m3 .row > input:not([type=checkbox]) { flex: 1 1 200px; }
-.m3 :is(input, textarea, select) { max-width: 100%; font-size: 14px; }
+.m3 :is(input, textarea, select, .stealth-select) { max-width: 100%; font-size: 14px; }
 .m3 label { display: block; min-width: 0; font-size: 14px; margin: 8px 0; }
 .m3 label > :is(input:not([type=checkbox]), select), .m3 textarea {
   display: block; width: 100%; margin-top: 6px;
+}
+.m3 label > .stealth-select {
+  display: flex; width: 100%; margin-top: 6px;
 }
 .m3 textarea { margin-block: 10px; resize: vertical; min-height: 68px; line-height: 1.6; }
 .m3 p, .evidence p { line-height: 1.6; white-space: pre-wrap; margin: 6px 0; overflow-wrap: anywhere; }
 .m3 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px,100%),1fr)); gap: 2px 16px; }
 .m3 .check { align-self: center; }
+/* 模型连接和用途选择分层。窄窗口下依然保留完整型号和独立的保存入口。 */
+.models { container-type: inline-size; }
+.models .model-heading, .models h2, .models .model-help, .models .model-help label { margin: 0; }
+.models .model-heading { margin-bottom: 14px; }
+.model-connection { background: var(--pale); border-radius: 9px; padding: 6px 14px 12px; }
+.models .model-discover { margin: 4px 0 0; }
+.models .model-discover button { background: var(--card); gap: 6px; }
+.models .model-discover small { flex: 1 1 200px; }
+.models .model-service { grid-template-columns: minmax(125px, .7fr) minmax(0, 1.6fr) minmax(0, 1fr); }
+.models .model-service:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.models .model-service :is(input, select, .stealth-select) { background: rgb(var(--side) / .6); }
+.model-roles { padding: 8px 0 3px; }
+.model-role { display: grid; grid-template-columns: minmax(245px, 39%) minmax(0, 1fr);
+  align-items: center; gap: 8px 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.role-purpose { display: flex; align-items: flex-start; gap: 10px; }
+.role-purpose > svg { margin-top: 2px; color: var(--blue); }
+.models .role-purpose label { margin: 0 0 3px; font-weight: 600; }
+.role-purpose small { display: block; font-size: 12px; }
+.models .model-field { position: relative; min-width: 0; }
+.models .model-field input { width: 100%; padding-right: 36px; }
+.models .model-picker { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 32px;
+  background: transparent; border-color: transparent; padding: 0; }
+.model-options { position: absolute; z-index: 8; left: 0; right: 0; top: calc(100% + 4px); padding: 4px;
+  max-height: min(30vh, 230px); border-radius: 8px; border: 1px solid var(--line);
+  background: rgb(var(--side)); box-shadow: 0 6px 24px #0003; }
+.models .model-options button { width: 100%; text-align: left; justify-content: flex-start;
+  background: transparent; border: 0; white-space: normal; overflow-wrap: anywhere; }
+.models .model-options button[aria-selected=true] { color: var(--blue); }
+.models .model-options button[data-highlight=true], .models .model-options button:hover { background: var(--tint); }
+.model-options small { display: block; padding: 6px; }
+.models .model-help { padding: 10px 4px 0; }
+.models .model-help label { font-size: 13px; }
+.models .model-help input { vertical-align: middle; }
+.models .model-save { margin: 16px 0 0; }
+.models .separate-model { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 12px; }
+.models .separate-model :is(.badge, small) { margin-left: 12px; }
+.models [role=status] { color: var(--blue); font-size: 14px; }
+@container (max-width: 565px) {
+  .models .fields, .models .model-service:has(> :nth-child(4)), .model-role { grid-template-columns: 1fr; }
+  .role-purpose small { display: none; }
+}
 .m3 .notice, .m3 .save-bar {
   position: sticky; z-index: 1; padding: 12px; border: 1px solid var(--line); border-radius: 9px;
   background: rgb(var(--side) / var(--surface-alpha)); backdrop-filter: blur(18px);
@@ -32,12 +76,19 @@
 }
 .doc-row, .evidence article { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 10px; }
 .evidence, .candidate { font-size: 14px; }
-.qa summary { cursor: pointer; color: var(--blue); }
+.qa summary { color: var(--blue); }
 .pending { flex: none; max-height: 26vh; padding: 12px 18px 0; }
 .candidate :is(.row, details, textarea) { margin-top: 8px; }
 .translation { border-top: 1px solid var(--line); padding-top: 6px; color: var(--muted); }
-.composer .instruction { width: 100%; font-size: 13px; margin-bottom: 7px; padding: 5px; }
-.toolbar select { app-region: no-drag; font-size: 12px; padding: 5px 2px; flex: none; }
+.m3 .vector-tools {
+  display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: thin;
+  padding: 3px; margin: 6px -3px;
+}
+.vector-tools button { flex: none; padding: 5px 9px; font-size: 12px; }
+.toolbar :is(select, .stealth-select) {
+  app-region: no-drag; font-size: 12px; padding: 5px 8px; flex: none;
+  border: 1px solid var(--line); background: var(--card);
+}
 .mode-hint { background: var(--pale); color: var(--blue); font-size: 13px; padding: 7px 18px; }
 .model-download progress { flex: 1; min-width: 100px; accent-color: var(--blue); }
 /* 优先收起布局、截图等次要说明；默认宽度保留紧停、穿透和结束等高频操作文字。 */

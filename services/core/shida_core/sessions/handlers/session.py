@@ -13,6 +13,8 @@ from shida_core.storage.db import append_event, now
 def _preflight(ctx: Context, config: m.SessionConfig) -> m.Preflight:
     """只宣告已实现能力，禁止静默接受未支持的场景。"""
     blockers = []
+    if config.ephemeral:
+        blockers.append("当前版本不支持临时会话，普通会话会保存在本机")
     if config.package_id:
         ctx.packages.get(config.package_id)
     if config.scenario != "general":
@@ -38,6 +40,9 @@ def _setup(ctx: Context, cmd: m.SetupCommand) -> tuple[m.Preflight | m.Snapshot,
     check = _preflight(ctx, cmd.payload)
     if cmd.type == "Session.Preflight":
         return check, PostCommit()
+    if cmd.payload.ephemeral:
+        # 回执与会话正文都会持久化，拒绝请求以免把临时意图降级为永久存储。
+        raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, "当前版本不支持临时会话", 400)
     if cmd.payload.scenario != "general":
         raise m.CommandError(
             m.ErrorCode.INVALID_ARGUMENT, "不支持的场景", 400

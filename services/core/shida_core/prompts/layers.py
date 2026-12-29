@@ -124,7 +124,8 @@ def evidence_text(citations: list[m.Citation]) -> str:
         )
         blocks.append(
             f'<evidence id="{item.citation_index}" title="{escape(item.document_title)}" '
-            f'kind="{item.doc_kind}">{escape(item.snippet)}{note}</evidence>'
+            f'kind="{item.doc_kind}" path="{escape(item.title_path)}">'
+            f'{escape(item.snippet)}{note}</evidence>'
         )
     return "\n".join(blocks)
 

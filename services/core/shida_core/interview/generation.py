@@ -72,6 +72,7 @@ class AnswerEngine:
         packages: PackageManager,
         current_epoch: Callable[[], str],
         notify: Callable[[], None],
+        ending: Callable[[], bool],
     ) -> None:
         """复用协调器的连接、包管理器和事件唤醒入口，不另建写连接。"""
         self.store = store
@@ -80,6 +81,7 @@ class AnswerEngine:
         self.packages = packages
         self.current_epoch = current_epoch
         self.notify = notify
+        self.ending = ending
 
     async def generate(
         self, epoch: str, sid: str, task: m.TaskInfo, batch: m.VisualSubmission | None = None,
@@ -105,7 +107,7 @@ class AnswerEngine:
             "SELECT * FROM task_details WHERE session_id=? AND task_id=? AND status='running'",
             (sid, task.task_id),
         ).fetchone()
-        if not row or epoch != self.current_epoch():
+        if not row or epoch != self.current_epoch() or self.ending():
             return
         version = self.store.info(sid).package_version_id
         visual = row["source_kind"] == "visual"
@@ -119,7 +121,6 @@ class AnswerEngine:
         )
         status = m.TerminalStatus.COMPLETED
         error = None
-        header = coding.StemFilter()
         # 防止兼容服务把请求体当正文回显。跨帧匹配真实图像前缀，不让整段编码进入存储。
         prefixes = {image.data_base64[:32] for image in batch.images} if batch else set()
         # 可能是回显开头的短后缀也暂缓交付，确认是普通文字后再放行。
@@ -140,28 +141,24 @@ class AnswerEngine:
         try:
             if row["kind"] == "coding":
                 # 代码题不进入检索分支。视觉追问仍使用原能力槽，只发送文字。
-                if visual:
-                    grant = self.store.grant_active(sid, "vision_cloud", epoch)
-                    if not grant or (batch and grant != batch.grant_version):
-                        raise GenerationError("请重新确认本场视觉授权")
+                if visual and not self.store.vision_allowed(
+                    sid, epoch, batch.grant_version if batch else 0,
+                ):
+                    raise GenerationError("本场视觉授权已失效")
                 if not llm.status().configured:
                     raise GenerationError("请先配置视觉模型" if visual else NOT_CONFIGURED)
-                previous = db.execute(
-                    "SELECT source_text FROM task_details WHERE session_id=? AND question_id=? "
-                    "AND kind='coding' AND source_kind=? AND task_id!=? "
-                    "ORDER BY question_revision DESC,attempt DESC LIMIT 1",
-                    (sid, task.question_id if task.attempt > 1 else row["parent_question_id"],
-                     row["source_kind"], task.task_id),
-                ).fetchone()
-                stem = row["extracted_stem"] or parent
+                previous = coding.previous_answer(self.live, sid, task.question_id)
+                if not previous:
+                    previous = coding.previous_answer(self.live, sid, row["parent_question_id"])
+                parts = dict.fromkeys((parent, row["extracted_stem"], text))
                 request = coding.messages(
-                    (stem + "\n" + text).strip() if stem != text else text,
+                    "\n".join(filter(None, parts)),
                     row["code_language"], snapshot.get("oneShotInstruction", ""),
-                    batch.images if batch else [], previous[0] if previous else "",
+                    batch.images if batch else [], previous,
                 )
                 db.execute("UPDATE answer_tasks SET outbound_stage='sending' WHERE task_id=?",
                            (task.task_id,))
-                response = llm.stream_multimodal(request) if batch else llm.stream(request)
+                response = llm.stream_multimodal(request) if batch else llm.stream(request, realtime=True)
                 async with aclosing(response) as stream:
                     async for delta in stream:
                         if prefixes:
@@ -174,10 +171,9 @@ class AnswerEngine:
                                     boundary = start
                                     break
                             delta, tail = combined[:boundary], combined[boundary:]
-                        visible = header.feed(delta)
-                        if visible and not publish(visible):
+                        if delta and not publish(delta):
                             return
-                if tail and (visible := header.feed(tail)) and not publish(visible):
+                if tail and not publish(tail):
                     return
                 if not task.delta_seq:
                     raise GenerationError("未收到代码题解答")
@@ -193,7 +189,8 @@ class AnswerEngine:
                     self.store.session_scope(sid),
                     package_version_id=version,
                 )
-                if epoch != self.current_epoch():
+                # 检索期间可能已进入尾句收尾。让结束事务统一封存，不能再启动回答请求。
+                if epoch != self.current_epoch() or self.ending():
                     return
                 with self.store.transaction():
                     if scheduler.lookup(db, sid, task.task_id) != task:
@@ -210,7 +207,7 @@ class AnswerEngine:
                     text, snapshot, hits, package, parent,
                     conversation=recent_conversation(db, sid, task.question_id),
                 )
-                async with aclosing(llm.stream(request)) as stream:
+                async with aclosing(llm.stream(request, realtime=True)) as stream:
                     async for delta in stream:
                         if not publish(delta):
                             return
@@ -229,5 +226,5 @@ class AnswerEngine:
         # CancelledError 不在上述分支内：取消方先在事务内写终态，再中断网络。
         if epoch != self.current_epoch():
             return
-        if scheduler.accept_frame(self.live, epoch, sid, task, None, status, error, header.stem):
+        if scheduler.accept_frame(self.live, epoch, sid, task, None, status, error):
             self.notify()

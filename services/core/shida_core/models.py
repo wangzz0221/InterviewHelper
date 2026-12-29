@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 from pydantic.alias_generators import to_camel
 
 PROTOCOL_VERSION: Final = "1.0"
-SCHEMA_VERSION: Final = 5
+SCHEMA_VERSION: Final = 6
 CAPABILITIES = [
     "visualSubmissions",
     "manualQuestions",
@@ -90,7 +90,7 @@ class RuntimeInfo(WireModel):
 
     protocol_version: Literal["1.0"] = PROTOCOL_VERSION
     service_epoch: str
-    schema_version: Literal[5] = SCHEMA_VERSION
+    schema_version: Literal[6] = SCHEMA_VERSION
     status: Literal["ready"] = "ready"
     capabilities: list[str] = Field(default_factory=lambda: CAPABILITIES.copy())
 
@@ -173,7 +173,11 @@ ParseStatus = Literal[
     "fts_ready", "needs_review", "indexing", "hybrid_ready", "revoked", "failed"
 ]
 RetrievalMode = Literal["fts_only", "local_hybrid", "cloud_hybrid"]
-LlmPreset = Literal["deepseek", "qwen", "custom"]
+LlmPreset = Literal["deepseek", "qwen", "kimi", "glm", "openai", "custom"]
+# 两端均按 Unicode 码点计数，只允许可见文字、标点、符号和普通空格。
+ServiceName = Annotated[
+    str, StringConstraints(min_length=1, max_length=40, pattern=r"^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$")
+]
 Language = Literal["zh-CN", "en-US"]
 
 
@@ -192,6 +196,45 @@ class DocumentSummary(WireModel):
     cloud_consent: bool
     created_at: str
     updated_at: str
+    structure_revision: int = 0
+    structure_mode: Literal["legacy", "local", "ai"] = "legacy"
+    point_count: int = 0
+    question_count: int = 0
+
+
+class ReadingNode(WireModel):
+    """显示文本从提取正文的原始区间读取，绝不采用模型生成的文字。"""
+
+    kind: Literal["heading", "question", "paragraph", "code", "table"]
+    level: int
+    start: int
+    end: int
+    page_number: int | None = None
+    text: str
+    parent: int | None = None
+    markdown: str | None = None
+
+
+class ReadingView(WireModel):
+    """原文和目录的只读投影，结构校验由 Core 完成。"""
+
+    source: str
+    digest: str
+    nodes: list[ReadingNode]
+    mode: Literal["local", "ai"]
+    revision: int
+
+
+class StructureJob(WireModel):
+    """长文分批整理与本地编码在后台执行，查询状态不会重复发送。"""
+
+    job_id: str
+    document_id: str
+    status: Literal["working", "preview", "applying", "done", "failed", "cancelled"]
+    completed: int = 0
+    total: int = 0
+    view: ReadingView | None = None
+    message: str = ""
 
 
 class DocumentChunk(WireModel):
@@ -223,6 +266,19 @@ class Citation(WireModel):
     score: float
     conflict_note: str | None = None
     revoked: bool = False
+
+    def model_post_init(self, __context: object) -> None:
+        """快照、回放和终态复用此投影，已失效的引文不再把原文交给界面。"""
+        if self.revoked:
+            self.redact()
+
+    def redact(self) -> None:
+        """保留引文序号与来源标识，清除可能含受限文本的派生字段。"""
+        self.revoked = True
+        self.snippet = ""
+        self.title_path = ""
+        self.conflict_note = None
+        self.document_title = "已撤销资料"
 
 
 class QuestionCandidate(WireModel):
@@ -354,6 +410,7 @@ class LlmProviderStatus(WireModel):
 
     configured: bool
     preset: LlmPreset
+    custom_name: ServiceName | None = None
     base_url: str
     model: str
     masked_key: str | None = None
@@ -453,7 +510,7 @@ class VisualSubmission(WireModel):
     command_id: Identifier
     session_id: Identifier
     batch_id: Identifier
-    grant_version: int = Field(gt=0)
+    grant_version: int = Field(default=0, ge=0)
     note: str = Field(default="", max_length=2000)
     code_language_override: str = Field(default="", max_length=64)
     replace_running_manual: bool = False
@@ -822,7 +879,7 @@ class SnapshotRequired(WireModel):
 class EventBase(WireModel):
     """事件公共头，不把连接级提示误作已提交事件。"""
 
-    schema_version: Literal[5] = SCHEMA_VERSION
+    schema_version: Literal[6] = SCHEMA_VERSION
     service_epoch: str
     event_id: str
     session_id: str

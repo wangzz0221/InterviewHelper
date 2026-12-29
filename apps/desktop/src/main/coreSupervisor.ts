@@ -53,6 +53,7 @@ export class CoreSupervisor {
   private health: RuntimeInfo|null = null;
   // 落后一次心跳不代表 Core 重启。重复 PUT 向量配置会取消正在执行的重建。
   private restoredEpoch = '';
+  private visionConfigured = false;
 
   readonly asr: AsrCredentials;
 
@@ -62,11 +63,18 @@ export class CoreSupervisor {
   readonly management = resources(this.request.bind(this));
 
   constructor(private readonly notify: (value: RuntimeInfo|null) => void, vault?: CredentialVault) {
-    const model = (slot: 'llm'|'vision') =>
+    const model = (slot: 'llm'|'vision', answer?: ModelCredentials<LlmInput, LlmProviderStatus>) =>
       new ModelCredentials<LlmInput, LlmProviderStatus>(slot, vault?.file(slot),
-          data => this.request('/providers/' + slot, data, data ? 'PUT' : 'GET'), publicLlm);
+          async data => {
+            // 仅缓存同一进程的槽位可用性，恢复、保存、清除和落盘失败回滚共用此入口。
+            const child = this.child;
+            const status = await this.request<LlmProviderStatus>(
+                '/providers/' + slot, data, data ? 'PUT' : 'GET');
+            if (slot === 'vision' && child === this.child) this.visionConfigured = status.configured;
+            return status;
+          }, publicLlm, answer);
     this.llm = model('llm');
-    this.vision = model('vision');
+    this.vision = model('vision', this.llm);
     this.embedding = new ModelCredentials<EmbeddingInput, EmbeddingProviderStatus>('embedding', vault?.file('embedding'),
         data => this.request('/providers/embedding', data, data ? 'PUT' : 'GET'), publicEmbedding);
     this.asr = new AsrCredentials({
@@ -81,6 +89,11 @@ export class CoreSupervisor {
 
   runtime(): RuntimeInfo|null {
     return this.health;
+  }
+
+  /** 只供主进程同步决定是否可以打开选区窗，最终外发仍由 Core 仲裁。 */
+  visionReady(): boolean {
+    return this.health !== null && this.visionConfigured;
   }
 
   private report(value: RuntimeInfo|null): void {
@@ -174,7 +187,7 @@ export class CoreSupervisor {
       body: body ? JSON.stringify(body) : undefined,
       redirect: 'error', signal: AbortSignal.timeout(
           path === '/providers/vision/probe' ? 95000 :
-            /^\/(packages|library|providers\/(llm|embedding|asr\/probe))/.test(path) ? 75000 : 4500),
+            /^\/(packages|library|history|providers\/(llm|embedding|asr\/probe))/.test(path) ? 75000 : 4500),
     });
     if (path === '/providers/asr' && method === 'PUT') {
       if (response.status === 409) throw new CredentialError('ASR_CONFLICT');
@@ -197,17 +210,18 @@ export class CoreSupervisor {
   }
 
   /** 传输异常只查回执，不重发含图请求，也不把供应商异常带入 IPC。 */
-  async submitVisual(batch: VisualSubmission): Promise<'accepted'|'busy'> {
+  async submitVisual(batch: VisualSubmission): Promise<{taskId: string}|'busy'> {
+    let receipt: CommandReceipt<'Question.Ask'>;
     try {
-      await this.request('/visual-submissions', batch);
+      receipt = await this.request('/visual-submissions', batch);
     } catch (error) {
       if (error instanceof Error && error.message === 'MANUAL_BUSY') return 'busy';
-      const receipt = await this.request<CommandReceipt<'Question.Ask'>>(
+      receipt = await this.request<CommandReceipt<'Question.Ask'>>(
           '/commands/' + encodeURIComponent(batch.commandId));
       if (receipt.code !== 'OK' || receipt.sessionId !== batch.sessionId ||
           receipt.commandId !== batch.commandId) throw new Error('回执未确认');
     }
-    return 'accepted';
+    return {taskId: receipt.result.taskId};
   }
 
   sessions(): Promise<SessionInfo[]> {
@@ -247,11 +261,12 @@ export class CoreSupervisor {
     this.base = '';
     this.authorization = '';
     this.restoredEpoch = '';
+    this.visionConfigured = false;
     this.child = undefined;
     this.report(null);
   }
 
-  async close(): Promise<void> {
+  async close(emergency = false): Promise<void> {
     const child = this.child;
     this.reset();
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
@@ -266,13 +281,13 @@ export class CoreSupervisor {
               error => { if (error) child.kill(); });
         }
         setTimeout(resolve, 1000).unref();
-      }, 3000);
+      }, emergency ? 0 : 3000);
       child.once('exit', () => {
         clearTimeout(timeout);
         resolve();
       });
-      // 先关闭父端管道，让服务排空请求与写入，超时才强制结束进程树。
-      child.stdin?.end();
+      // 正常退出时等服务排空。紧停已超时则保留父进程句柄，直接按受管 PID 停止整棵树。
+      if (!emergency) child.stdin?.end();
     });
   }
 }

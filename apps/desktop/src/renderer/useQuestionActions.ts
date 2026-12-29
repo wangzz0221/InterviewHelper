@@ -7,7 +7,6 @@ type Action = 'Question.Ask'|'Question.Edit'|'Answer.Retry'|'Answer.Cancel'|
 const latest = {selected: '', pinned: false};
 
 export function useQuestionActions(sessionId: string, disabled: boolean) {
-  const [instruction, setInstruction] = useState('');
   const [focus, setFocus] = useState(latest);
   const [edit, setEdit] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -23,11 +22,8 @@ export function useQuestionActions(sessionId: string, disabled: boolean) {
     setBusy(true);
     setFailure('');
     try {
-      // 不给取消或忽略携带单次要求；仅在生成命令成功受理后清空，不从旧回答恢复。
-      const generate = command.type !== 'Answer.Cancel' && command.type !== 'Question.Dismiss';
-      if (generate && instruction.trim()) command.payload.oneShotInstruction = instruction.trim();
+      // 说明文字没有业务值，只提交当前动作明确填写的内容。
       await window.shida.command<Action>(command);
-      if (generate) setInstruction('');
       if (command.type === 'Question.Ask' || command.type === 'Question.Confirm') {
         // 快照先于或晚于回执均可；按回执到达时的固定状态决定是否跟随最新题。
         setFocus(current => current.pinned ? current : latest);
@@ -44,11 +40,12 @@ export function useQuestionActions(sessionId: string, disabled: boolean) {
     }
   }
 
-  async function ask(text: string, segmentIds?: string[]): Promise<boolean> {
+  async function ask(text: string, segmentIds?: string[], parentQuestionId?: string): Promise<boolean> {
     if (!text.trim() || edit !== undefined) return false;
     return send({commandId: crypto.randomUUID(), sessionId, type: 'Question.Ask',
-      payload: {text: text.trim(), contentFormat: 'mixed', ...(segmentIds?.length ? {segmentIds} : {})}});
+      payload: {text: text.trim(), contentFormat: 'mixed',
+        ...(segmentIds?.length ? {segmentIds} : {}), ...(parentQuestionId ? {parentQuestionId} : {})}});
   }
 
-  return {...focus, choose, edit, setEdit, busy, blocked, failure, ask, send, instruction, setInstruction};
+  return {...focus, choose, edit, setEdit, busy, blocked, failure, ask, send};
 }

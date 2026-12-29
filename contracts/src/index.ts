@@ -1,6 +1,6 @@
 /** 拾答本地服务的线上类型。共享包不保存运行状态、密钥或网络连接。 */
 export const PROTOCOL_VERSION = '1.0';
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export type TriggerMode = 'auto' | 'semi' | 'manual';
 export type QuestionKind = 'intro' | 'project' | 'principle' | 'system_design' |
@@ -9,10 +9,14 @@ export type DocKind = 'resume' | 'project' | 'jd' | 'knowledge' | 'qa';
 export type ParseStatus = 'fts_ready' | 'needs_review' | 'indexing' |
   'hybrid_ready' | 'revoked' | 'failed';
 export type RetrievalMode = 'fts_only' | 'local_hybrid' | 'cloud_hybrid';
-export type LlmPreset = 'deepseek' | 'qwen' | 'custom';
+export type LlmPreset = 'deepseek' | 'qwen' | 'kimi' | 'glm' | 'openai' | 'custom';
 export type Language = 'zh-CN' | 'en-US';
 
 export interface DocumentSummary {
+  structureRevision?: number;
+  structureMode?: 'local'|'ai'|'legacy';
+  pointCount?: number;
+  questionCount?: number;
   documentId: string;
   versionId: string;
   title: string;
@@ -25,6 +29,35 @@ export interface DocumentSummary {
   cloudConsent: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 阅读内容始终取自原文。位置按 Unicode 码点计数，前端无需自行切片。 */
+export interface ReadingNode {
+  kind: 'heading'|'question'|'paragraph'|'code'|'table';
+  start: number;
+  end: number;
+  level: number;
+  pageNumber?: number;
+  parent?: number;
+  text: string;
+  /** 仅含通过正文比对的排版。旧资料没有此字段，引用仍使用 text。 */
+  markdown?: string;
+}
+export interface ReadingView {
+  source: string;
+  digest: string;
+  nodes: ReadingNode[];
+  mode: 'local'|'ai';
+  revision: number;
+}
+export interface StructureJob {
+  documentId: string;
+  jobId: string;
+  status: 'working'|'preview'|'applying'|'done'|'cancelled'|'failed';
+  view?: ReadingView;
+  completed: number;
+  total: number;
+  message: string;
 }
 
 export interface DocumentChunk {
@@ -158,6 +191,7 @@ export interface InterviewPackage {
 export interface LlmProviderStatus {
   configured: boolean;
   preset: LlmPreset;
+  customName?: string;
   baseUrl: string;
   model: string;
   maskedKey?: string;
@@ -380,7 +414,7 @@ export interface VisualSubmission {
   commandId: string;
   sessionId: string;
   batchId: string;
-  grantVersion: number;
+  grantVersion?: number;
   replaceRunningManual?: boolean;
   note?: string;
   codeLanguageOverride?: string;

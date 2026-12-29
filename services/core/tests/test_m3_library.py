@@ -295,6 +295,8 @@ def test_rag01_rag07_data01_frozen_scope(
     assert saved["candidates"][0]["evidencePreview"] == []
     evidence = saved["questions"][0]["versions"][0]["answers"][0]["citations"]
     assert len(evidence) == 2 and all(item["revoked"] for item in evidence)
+    assert all(not item["snippet"] and not item["titlePath"] for item in evidence)
+    assert all(item["documentTitle"] == "已撤销资料" for item in evidence)
     with pytest.raises(m.CommandError):
         client.portal.call(audit)
     assert client.delete(path).status_code == 200

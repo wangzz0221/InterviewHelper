@@ -164,8 +164,11 @@ class Retriever:
         after = ""
         while revision == self._revision:
             batch = self.store.db.execute(
-                "SELECT chunk_id,vector_blob FROM index_members "
-                "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256",
+                ("SELECT chunk_id,vector_blob FROM question_vectors "
+                 "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256"
+                 if mode == "questions" else
+                 "SELECT chunk_id,vector_blob FROM index_members "
+                 "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256"),
                 (generation, after),
             ).fetchall()
             rows.extend(batch)
@@ -177,7 +180,7 @@ class Retriever:
             return _Matrix.build([], dimension)
         matrix = await asyncio.to_thread(_Matrix.build, rows, dimension)
         if revision == self._revision and generation == self.index.active():
-            self._cache = {key: matrix}
+            self._cache[key] = matrix
         return matrix
 
     async def search(
@@ -224,6 +227,7 @@ class Retriever:
             allowed.intersection_update(self.store.scope(package_version_id))
         scope = json.dumps(sorted(allowed))
         semantic = {}
+        questions = {}
         if (
             vector
             and active == self.index.active()
@@ -235,6 +239,9 @@ class Retriever:
             }
             matrix = await self._matrix(active, fp.mode, fp.dimension)
             scored = await asyncio.to_thread(matrix.top, permitted, vector)
+            # 两路共用本次问题编码，不增加云端查询次数。问题向量只指向知识点首片。
+            qmatrix = await self._matrix(active, "questions", fp.dimension)
+            qscored = await asyncio.to_thread(qmatrix.top, permitted, vector) if qmatrix.ids else []
             # 线程运行期间可能切代、撤权，包解绑不触发索引重建，须再次收窄范围。
             if package_version_id is not None:
                 allowed.intersection_update(self.store.scope(package_version_id))
@@ -242,8 +249,10 @@ class Retriever:
             if (revision == self._revision and active == self.index.active()
                     and adapter is self.providers.embedding):
                 semantic = _rank(scored)
+                questions = _rank(qscored)
         terms = fts.keywords(query)
         lexical = {}
+        outline = {}
         if terms:
             # SQLite BM25 越小越相关；在权限过滤后的 Top-24 内翻转并按峰值归一化。
             hits = db.execute(
@@ -254,34 +263,74 @@ class Retriever:
                 (scope, fts.match_expression(terms)),
             ).fetchall()
             lexical = _rank([(key, score / hits[0][1]) for key, score in hits])
+            headings = db.execute(
+                "SELECT c.chunk_id,-bm25(outline_fts) AS relevance FROM outline_fts "
+                "JOIN chunks c ON c.chunk_id=outline_fts.chunk_id "
+                + _SCOPE
+                + " AND outline_fts MATCH ? ORDER BY relevance DESC,c.ordinal LIMIT 24",
+                (scope, fts.match_expression(terms)),
+            ).fetchall()
+            outline = _rank([(key, score / headings[0][1]) for key, score in headings])
+        recalled = semantic.keys() | lexical.keys() | questions.keys() | outline.keys()
         rows = db.execute(
-            "SELECT c.*,d.document_id,d.title,d.doc_kind FROM chunks c "
+            "SELECT c.*,d.document_id,d.title,d.doc_kind,x.point_id FROM chunks c "
+            "LEFT JOIN chunk_context x USING(chunk_id) "
             + _SCOPE
             + " AND c.chunk_id IN (SELECT value FROM json_each(?))",
-            (scope, json.dumps(sorted(semantic.keys() | lexical.keys()))),
+            (scope, json.dumps(sorted(recalled))),
         )
         candidates = []
+        matches = {}
+        significant = {t for t in terms if len(t) > 1 or t.isascii()}
         for row in rows:
             key = row["chunk_id"]
             vr, cosine = semantic.get(key, (0, 0))
+            qr, question_score = questions.get(key, (0, 0))
             fr, bm25 = lexical.get(key, (0, 0))
+            hr, heading_score = outline.get(key, (0, 0))
+            # 标题和问题都可能重复出现在正文里，各通道只取一次峰值，避免重复加权。
+            cosine = max(cosine, question_score)
+            bm25 = max(bm25, 0.8 * heading_score)
+            path_coverage = _coverage(terms, row["title_path"])
+            coverage = _coverage(terms, row["text"])
+            # 常见单字的 OR 命中容易把无关资料送入回答。保留技术词、短查询和语义强命中。
+            matched = significant.intersection(fts.keywords(row["text"] + " " + row["title_path"]))
+            # 旧代没有结构侧表，沿用原有正相似度准入，直到用户主动重新解析。
+            if cosine < (0.35 if row["point_id"] else 1e-8) and (
+                not (fr or hr) or (significant and not matched)
+            ):
+                continue
             # 五项仅用于排序，不能解释成事实置信度。缺一路的分数与 RRF 都是零。
-            rrf = min(0.04, sum(1 / (60 + rank) for rank in (vr, fr) if rank))
+            rrf = min(0.04, sum(1 / (60 + rank) for rank in (vr, fr, hr, qr) if rank))
             score = (
                 0.42 * cosine
                 + 0.26 * bm25
-                + 0.20 * _coverage(terms, row["text"])
-                + 0.08 * _coverage(terms, row["title_path"])
+                + 0.20 * coverage
+                + 0.08 * path_coverage
                 + rrf
             )
-            channel = "hybrid" if vr and fr else "vector" if vr else "fts"
+            channel = "hybrid" if (vr or qr) and (fr or hr) else "vector" if vr or qr else "fts"
+            matches[key] = matched
             candidates.append((score, channel, row))
         selected = []
         counts = Counter()
         result = []
-        for score, channel, row in sorted(candidates, key=lambda r: -r[0]):
-            if counts[row["document_id"]] >= 3 or _similar(row, selected):
+        points = set()
+        budget = min(5, max(3, limit))
+        for score, channel, row in sorted(candidates, key=lambda r: (-r[0], r[2]["ordinal"])):
+            # 同时问两个概念时保留各自独有词。仅匹配公共词的近似题和跨项目指标，
+            # 若已有更完整的对应片段，则不再占证据位。相同匹配集合保留多来源核验。
+            matched = matches[row["chunk_id"]]
+            if channel == "fts" and matched and any(
+                matched < other for other in matches.values()
+            ):
                 continue
+            point = row["point_id"] or row["chunk_id"]
+            if point in points or _similar(row, selected):
+                continue
+            if counts[row["document_id"]] >= 3 and len(allowed) > 1:
+                continue
+            points.add(point)
             selected.append(row)
             counts[row["document_id"]] += 1
             result.append(
@@ -299,7 +348,26 @@ class Retriever:
                     score=score,
                 )
             )
-            if len(result) >= min(5, max(3, limit)):
+            if len(result) >= budget:
                 break
+        # 有余量时仅补同一长问答的相邻原文。每片独立引用，严禁拼接成伪造的原文。
+        for row, hit in zip(selected, result.copy()):
+            if len(result) >= budget:
+                break
+            if not row["point_id"]:
+                continue
+            neighbor = db.execute(
+                "SELECT c.* FROM chunks c JOIN chunk_context x USING(chunk_id) "
+                + _SCOPE
+                + " AND x.point_id=? AND c.version_id=? AND c.ordinal IN (?,?) "
+                "ORDER BY c.ordinal LIMIT 1",
+                (scope, row["point_id"], row["version_id"], row["ordinal"] - 1, row["ordinal"] + 1),
+            ).fetchone()
+            if neighbor and not _similar(neighbor, selected):
+                result.append(hit.model_copy(update={
+                    "citation_index": len(result) + 1, "chunk_id": neighbor["chunk_id"],
+                    "page_number": neighbor["page_number"], "snippet": neighbor["text"],
+                    "title_path": neighbor["title_path"], "score": 0.0,
+                }))
         mark_conflicts(result)
         return result

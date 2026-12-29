@@ -9,6 +9,7 @@ function listen<T>(channel: string, callback: (data: T) => void): () => void {
 }
 
 const api: DesktopApi = {
+  copyText: text => ipcRenderer.invoke('clipboard:writeText', text),
   visionStatus: () => ipcRenderer.invoke('vision:status'),
   saveVisionConfig: input => ipcRenderer.invoke('vision:save', input),
   clearVisionConfig: () => ipcRenderer.invoke('vision:clear'),
@@ -37,6 +38,7 @@ const api: DesktopApi = {
   cancelModelDownload: () => ipcRenderer.invoke('embedding:cancelDownload'),
   openBgeModelPage: () => ipcRenderer.invoke('embedding:openModelPage'),
   probeLlm: () => ipcRenderer.invoke('llm:probe'),
+  listLlmModels: connection => ipcRenderer.invoke('llm:models', connection),
   embeddingStatus: () => ipcRenderer.invoke('embedding:status'),
   saveEmbeddingConfig: input => ipcRenderer.invoke('embedding:save', input),
   clearEmbeddingConfig: () => ipcRenderer.invoke('embedding:clear'),
@@ -45,6 +47,8 @@ const api: DesktopApi = {
   importTextDocument: input => ipcRenderer.invoke('library:importText', input),
   pickAndImportDocument: input => ipcRenderer.invoke('library:pickAndImport', input),
   getDocumentDetail: input => ipcRenderer.invoke('library:detail', input),
+  organizeDocument: input => ipcRenderer.invoke('library:organize', input),
+  structureAction: input => ipcRenderer.invoke('library:structureAction', input),
   setDocumentConsent: input => ipcRenderer.invoke('library:consent', input),
   revokeDocument: input => ipcRenderer.invoke('library:revoke', input),
   deleteDocument: input => ipcRenderer.invoke('library:delete', input),
@@ -63,6 +67,7 @@ const api: DesktopApi = {
   savePrompts: input => ipcRenderer.invoke('prompts:save', input),
   previewPrompts: input => ipcRenderer.invoke('prompts:preview', input),
   sessions: () => ipcRenderer.invoke('core:sessions'),
+  deleteSessions: ids => ipcRenderer.invoke('history:delete', ids),
   snapshot: id => ipcRenderer.invoke('core:snapshot', id),
   command: command => ipcRenderer.invoke('core:command', command),
   onWindow: callback => listen('window:changed', callback),

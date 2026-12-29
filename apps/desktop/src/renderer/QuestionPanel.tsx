@@ -1,16 +1,20 @@
 /** 固定以题目 ID 而非数组位置为准；编辑草稿与新提问互不覆盖。 */
 import {AnswerView} from '@shida/answer-view';
 import {AnswerDetails, Evidence} from './InterviewFields';
-import type {QuestionCandidate, Snapshot} from '@shida/contracts';
+import type {Question, QuestionCandidate, Snapshot} from '@shida/contracts';
 import {CircleStop, MessageSquareText, Pencil, Pin, RefreshCw, Send, Sparkles} from 'lucide-react';
 import type {WindowState} from '../bridge';
 import {languages} from './CaptureBar';
+import {StealthSelect} from './StealthSelect';
 import {useEffect, useRef, useState} from 'react';
 import type {useQuestionActions} from './useQuestionActions';
+import type {TranscriptSelection} from './TranscriptPanel';
 
 interface Props {
   state: WindowState;
   session: Snapshot;
+  current?: Question;
+  selection: TranscriptSelection;
   actions: ReturnType<typeof useQuestionActions>;
   error: string;
 }
@@ -60,11 +64,11 @@ const modeHints = {
 };
 
 /** 通过快照展示回答版本和对应证据，不根据本地选中的资料猜测入模内容。 */
-export function QuestionPanel({state, session, actions, error}: Props) {
+export function QuestionPanel({state, session, actions, current, selection, error}: Props) {
   const [draft, setDraft] = useState('');
   const {selected, pinned, choose, edit, setEdit, busy, blocked, failure, send} = actions;
   const {questions, sessionId} = session;
-  const current = questions.find(q => q.questionId === selected) ?? questions.at(-1);
+  const selectedCount = selection.chosen.length;
   const index = current ? questions.indexOf(current) + 1 : 0;
   const version = current?.versions.at(-1);
   const answer = version?.answers.at(-1);
@@ -131,17 +135,18 @@ export function QuestionPanel({state, session, actions, error}: Props) {
         </>}
       </div>
       {current && version && <>
+        {(state.layout !== 'compact' || questions.length > 1 || selected) &&
         <div className="row recent"><small>最近问题</small>
           {questions.slice(-3).map((question, i, group) => {
             const text = question.versions.at(-1)?.text ?? '';
-            return <button key={question.questionId} title={text} disabled={editing}
+            return <button key={question.questionId} data-tip={text} disabled={editing}
                 aria-pressed={question === current} onClick={() => choose(question.questionId)}>
               {questions.length - group.length + i + 1}. {summary(text)}
             </button>;
           })}
           {selected && <button className="link" disabled={editing}
               onClick={() => choose()}>返回最新</button>}
-        </div>
+        </div>}
         {editing ? <div className="row">
           <textarea aria-label="修订问题" value={edit} maxLength={32768} disabled={busy}
               onChange={event => setEdit(event.target.value)}/>
@@ -166,10 +171,8 @@ export function QuestionPanel({state, session, actions, error}: Props) {
     </div>
     {coding && current && version && answer && <div className="row coding-controls">
       <strong className="badge">{answer.codeLanguage || '识别中'}</strong>
-      <select aria-label="重答代码语言" value={language} onChange={e => change(e.target.value)}>
-        <option value="">切换语言</option>
-        {languages.map(name => <option key={name}>{name}</option>)}
-      </select>
+      <StealthSelect aria-label="重答代码语言" value={language} onChange={change}
+          options={[{value: '', label: '切换语言'}, ...languages.map(name => ({value: name, label: name}))]}/>
       <button disabled={!language || blocked || editing} onClick={() => void send({
         type: 'Answer.Retry', commandId: crypto.randomUUID(), sessionId,
         expectedVersion: version.questionRevision,
@@ -184,19 +187,19 @@ export function QuestionPanel({state, session, actions, error}: Props) {
     </div>}
     <div className="answer scroll" key={answer?.answerVersionId}>
       {answer ? <>
-        <AnswerView {...answer}/>
+        <AnswerView {...answer} hideAnswerTools onCopyCode={window.shida.copyText}/>
         <AnswerDetails answer={answer}/>
       </> : <div className="empty">
         <MessageSquareText size={30}/><h2>等待第一个问题</h2>
-        <p>输入问题或选中系统声定稿，生成 AI 回答。</p></div>}
+        <p>可以直接提问，也可以从对方的转写中选句提问。</p></div>}
     </div>
     {(failure || error) && <div role="alert">{failure || error}</div>}
     <div className="composer">
-      <input className="instruction" aria-label="单次补充要求" value={actions.instruction}
-          placeholder="单次补充要求（仅本题生效）· 例如不超过 100 字" disabled={busy}
-          onChange={e => actions.setInstruction(e.target.value)}/>
-      <textarea aria-label="手动提问" maxLength={32768} disabled={busy} value={draft}
-          placeholder="输入你想练习的问题…" onChange={event => setDraft(event.target.value)}
+      {current && selectedCount > 0 && <small>追问本题将包含已选 {selectedCount} 句</small>}
+      <textarea aria-label="手动提问" rows={1}
+          maxLength={32768} disabled={busy} value={draft}
+          placeholder={current ? '输入新问题，或追问当前回答…' : '输入或粘贴面试问题…'}
+          onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             // 中文输入法确认候选词时也会触发 Enter，不能抢先提交未完成的文本。
             if (event.key === 'Enter' && event.ctrlKey && !event.nativeEvent.isComposing &&
@@ -205,11 +208,10 @@ export function QuestionPanel({state, session, actions, error}: Props) {
               ask();
             }
           }}/>
-      <div className="row"><small>Enter 换行 · Ctrl + Enter 发送</small><div className="spacer"/>
-        {coding && current && <button disabled={blocked || !draft.trim() || editing}
+      <div className="row"><small>Ctrl + Enter 发送新问题</small><div className="spacer"/>
+        {current && <button disabled={blocked || editing || (!draft.trim() && !selectedCount)}
             onClick={async () => {
-              if (await send({type: 'Question.Ask', sessionId, commandId: crypto.randomUUID(),
-                payload: {parentQuestionId: current.questionId, text: draft.trim()}})) setDraft('');
+              if (await selection.generate(current.questionId, draft)) setDraft('');
             }}>追问本题</button>}
         <button className="primary" disabled={blocked || !draft.trim() || editing} onClick={ask}>
           <Send/>发送</button></div>

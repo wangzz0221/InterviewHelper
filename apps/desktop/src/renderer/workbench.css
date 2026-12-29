@@ -9,13 +9,14 @@
 }
 .capture-bar strong, .coding-controls strong { color: var(--blue); }
 .capture-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.capture-note.recipient {
-  max-height: 36px; line-height: 17px; white-space: normal; overflow: auto;
-  overflow-wrap: anywhere; font-size: 12px;
-}
 .capture-bar button { flex: none; }
-.coding-controls { padding: 0 16px 8px; flex-wrap: wrap; font-size: 12px; }
-.coding-controls :is(button, select), .toolbar .capture-bar button { padding: 4px 7px; font-size: 12px; }
+.qa .coding-controls {
+  padding: 0 14px 7px; gap: 5px; flex: none; flex-wrap: nowrap;
+  overflow-x: auto; scrollbar-width: thin; white-space: nowrap; font-size: 12px;
+}
+.coding-controls > * { flex: none; }
+.coding-controls :is(button, select, .stealth-select), .toolbar .capture-bar :is(button, .stealth-select) { padding: 4px 8px; font-size: 12px; }
+.toolbar .capture-bar .stealth-select { border: 1px solid var(--line); background: var(--card); }
 @media (max-width: 860px) {
   .toolbar .capture-bar button span { display: none; }
   .toolbar .capture-bar button { padding-inline: 4px; }
@@ -47,7 +48,8 @@
   border-inline: 1px solid var(--line);
 }
 .transcript > .row { justify-content: space-between; flex-wrap: wrap; gap: 4px; }
-.transcript .primary { font-size: 12px; padding: 6px 8px; }
+.transcript-actions { flex-wrap: wrap; gap: 4px; }
+.transcript-actions button { font-size: 12px; padding: 6px 8px; }
 .transcript > small { margin: 0 0 8px; overflow-wrap: anywhere; }
 .transcript .selection { margin: 5px 0 9px; }
 .transcript .selection :is(small, button) { font-size: 12px; }
@@ -79,17 +81,37 @@
 .recent button { border: none; max-width: 100%; }
 .answer-title { padding: 12px 20px; font-size: 14px; }
 .answer { flex: 1; min-height: 65px; padding: 2px 20px 16px; overflow-wrap: anywhere; }
+/* 工作台没有整答工具栏，正文第一行不再占用原工具栏的上下留白。 */
+.qa .answer-view .av-body, .qa .av-body > :first-child { margin-top: 0; }
+.qa .av-code .av-tools { flex-wrap: nowrap; }
+.qa .av-code .av-tools button { flex: none; }
+.qa .av-language { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .answer .empty { padding: 8vh 8px; color: var(--muted); }
 .composer { margin: 12px 18px 16px; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; }
 .composer:focus-within { border-color: var(--blue); box-shadow: 0 0 0 2px var(--tint); }
 .qa textarea { resize: none; width: 100%; font-size: 14px; line-height: 1.5; }
-.composer textarea { padding: 0 3px; border: none; outline: none; background: transparent; }
+.composer textarea { display: block; field-sizing: content; min-height: 2lh; max-height: min(7lh, 22vh);
+  overflow-y: auto; padding: 2px 3px; border: none; outline: none; background: transparent; }
+.composer .row { gap: 6px; margin-top: 6px; }
+.composer .row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .row button { flex-shrink: 0; }
 .composer small { font-size: 12px; }
 .qa [role=alert] { padding: 4px 20px; font-size: 13px; }
 /* 精简卡沿用主进程常量的三行高度，不能靠窗口宽度猜测穿透热区。 */
 .toolbar[data-layout=compact] { flex-wrap: wrap; justify-content: space-between; gap: 0 3px; }
 .toolbar[data-layout=compact] .bar-info { flex: 0 0 100%; }
 .toolbar[data-layout=compact] .pass-note { display: none; }
+/* 精简卡保留题目与提问入口，长题列表单独横滚，给回答留出连续阅读空间。 */
+.compact .qa .mode-hint { padding: 4px 12px; font-size: 12px; }
+.compact .qa .question { padding: 4px 12px; }
+.compact .question .recent { flex-wrap: nowrap; padding: 3px 0; overflow-x: auto; scrollbar-width: thin; }
+.compact .question .recent > * { flex: none; }
+.compact .qa .answer-title { padding: 5px 12px; }
+.compact .qa .coding-controls { padding: 0 12px 4px; }
+.compact .qa .answer { padding: 2px 12px 8px; }
+.compact .qa .composer { margin: 4px 10px 7px; }
+.compact .composer textarea { min-height: 1lh; max-height: 3lh; }
+.compact .composer button { padding: 4px 8px; }
 @media (max-width: 1360px) {
   .toolbar .pass-note { display: none; }
 }

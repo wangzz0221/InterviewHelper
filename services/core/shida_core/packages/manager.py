@@ -6,10 +6,12 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from shida_core import models as m
+from shida_core.packages.analysis import INSTRUCTIONS, parse_drafts
 from shida_core.prompts import layers
 from shida_core.providers.openai_llm import (
     GenerationError,
     OpenAiCompatibleStreamAdapter,
+    Timeouts,
 )
 from shida_core.rag.fts import keywords
 from shida_core.rag.retriever import Retriever
@@ -159,6 +161,33 @@ def _assess(
     )
 
 
+def _merge_practice(
+    old: list[m.PredictedQa], generated: list[m.PredictedQa]
+) -> list[m.PredictedQa]:
+    """同包同题沿用进度，AI 暂时不可用也不能让已掌握的练习消失。"""
+    # 不按位置合并。JD 行重排或模型变更次序时，同一考点仍可能有不同的问法。
+    prior: dict[str, m.PredictedQa] = {}
+    for item in old:
+        # 旧包允许重复题目。任一副本已掌握，就沿用该副本的编号和进度。
+        key = item.question.strip()
+        if key not in prior or item.mastered:
+            prior[key] = item
+    merged: dict[str, m.PredictedQa] = {}
+    for item in generated:
+        key = item.question.strip()
+        if key in merged:
+            continue
+        if previous := prior.get(key):
+            item = item.model_copy(
+                update={"qa_id": previous.qa_id, "mastered": previous.mastered}
+            )
+        merged[key] = item
+    for item in prior.values():
+        if item.mastered:
+            merged.setdefault(item.question.strip(), item)
+    return list(merged.values())
+
+
 class PackageManager:
     """版本正文只追加，当前指针与资料绑定同一事务提交。"""
 
@@ -292,35 +321,21 @@ class PackageManager:
         )
         if self.get(package.package_id).version_id != package.version_id:
             raise m.CommandError(m.ErrorCode.CONFLICT, "面试包已变更")
+        if set(versions) != set(self.store.scope(package.version_id)):
+            raise m.CommandError(m.ErrorCode.CONFLICT, "资料授权已变化，请重新分析")
         request = layers.messages(
             "拆解岗位要求并生成练习题", {"effective": "使用中文"}, hits, package
         )
-        request[0]["content"] += (
-            '\n只返回 JSON：{"items":[{"requirement":"考点","question":"练习问题",'
-            '"referenceAnswer":"练习草稿"}]}。不得添加个人经历或杜撰数字。'
+        request[0]["content"] += INSTRUCTIONS
+        # 只允许一次明确授权的调用。异常交给管理接口按安全分类展示，保留上次成功结果。
+        body = await llm.complete(
+            request, max_tokens=3072, timeouts=Timeouts(first=40, idle=20, total=65)
         )
-        try:
-            body = json.loads(await llm.complete(request, max_tokens=1800))
-            items = body["items"]
-            if not isinstance(items, list):
-                return []
-            drafts = []
-            for item in items[:10]:
-                fields = (
-                    item["requirement"],
-                    item["question"],
-                    item["referenceAnswer"],
-                )
-                if all(isinstance(v, str) and v.strip() for v in fields):
-                    drafts.append(fields)
-            return drafts
-        except (GenerationError, ValueError, KeyError, TypeError):
-            # 增强失败只保留已有的本地路径，绝不请求其它供应商。
-            return []
+        return parse_drafts(body)
 
     async def analyze_package(
         self, package_id: str, llm: OpenAiCompatibleStreamAdapter | None = None
-    ) -> m.InterviewPackage:
+    ) -> tuple[m.InterviewPackage, bool]:
         """只匹配本包本人材料与教程；本地分析绝不把 JD 作为云端查询发出。"""
         package = self.get(package_id)
         versions = self.store.scope(package.version_id)
@@ -339,12 +354,21 @@ class PackageManager:
         matrix = []
         questions = []
         requirements = _requirements(package.raw_jd)
-        if llm and llm.status().configured and package.raw_jd.strip():
+        drafts = []
+        if llm is not None:
+            if not llm.status().configured:
+                raise GenerationError("请先在设置中配置回答模型")
+            if not package.raw_jd.strip():
+                raise GenerationError("请先在基本资料中填写岗位 JD")
             drafts = await self._enhance(package, llm, versions)
+            # AI 解析只展示本次生成的考点，不混入旧版规则产生的通用问题。
+            # 只有和 JD 原文完全匹配的条目才沿用原分类，其他均明确标记为推断。
+            original = dict(requirements)
+            requirements = [
+                (focus, original.get(focus, "inferred"))
+                for focus in dict.fromkeys(focus for focus, _, _ in drafts)
+            ]
             for focus, question, answer in drafts:
-                # 云端拆解只能补充“推断考点”，不能冒充招聘方原文或提升证据等级。
-                if not any(text == focus for text, _ in requirements):
-                    requirements.append((focus, "inferred"))
                 questions.append(
                     m.PredictedQa(
                         qa_id=uuid4().hex,
@@ -367,7 +391,13 @@ class PackageManager:
                     )
                 )
             row = _assess(requirement, category, package.project_cards, hits)
+            # 把模型的追问展示在对应考点，而证据与缺口依旧只由当前授权资料判定。
+            follow_ups = [q for focus, q, _ in drafts if focus == requirement]
+            if follow_ups:
+                row.follow_ups = list(dict.fromkeys(follow_ups))
             matrix.append(row)
+            if follow_ups:
+                continue
             questions.append(
                 m.PredictedQa(
                     qa_id=uuid4().hex,
@@ -386,12 +416,14 @@ class PackageManager:
                 m.ErrorCode.CONFLICT, "资料授权已变化，请重新分析"
             )
         # 仅更新包内的训练草稿，绝不调用文档摄取或写入本人项目卡。
-        return self.save(
+        saved = self.save(
             m.PackageDraft(
                 matrix=matrix,
-                predicted_questions=questions,
+                predicted_questions=_merge_practice(package.predicted_questions, questions),
                 document_version_ids=versions,
             ),
             package_id,
             package.version_id,
         )
+        # 旧版仅本地调用仍保留原结构。AI 失败会在写入版本前退出。
+        return saved, bool(drafts)

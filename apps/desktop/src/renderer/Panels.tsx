@@ -1,15 +1,17 @@
 /** 预检只陈述本场已实现的能力，不把占位轨道或保护请求描述成可用保障。 */
-import {LlmSettings, providers} from './LlmSettings';
-import {allowVision, DisplayPicker, useCapture} from './CaptureBar';
+import {LlmSettings} from './LlmSettings';
+import {providerName} from '../modelPresets';
+import {DisplayPicker, useCapture} from './CaptureBar';
 import {ModeSelect, retrieval} from './InterviewFields';
 import type {InterviewPackage, EmbeddingProviderStatus, LlmProviderStatus, TriggerMode} from '@shida/contracts';
 import type {Preflight, RuntimeInfo, Snapshot} from '@shida/contracts';
 import {CheckCircle2, Play, ShieldCheck} from 'lucide-react';
 import {useEffect, useState} from 'react';
-import type {Binding, WindowState} from '../bridge';
+import {CAPTURE_SHORTCUTS, type Binding, type WindowState} from '../bridge';
 import {AppearanceControls} from './Appearance';
 import {AsrSettings} from './AsrSettings';
 import {AudioSetup, useAudioSetup, type TrackChoice} from './AudioSetup';
+import {StealthSelect} from './StealthSelect';
 
 function capabilities(values: string[]): string {
   const names: Record<string, string> = {
@@ -35,11 +37,11 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
   const [triggerMode, mode] = useState<TriggerMode>('auto');
   const capture = useCapture();
   const [vision, setVision] = useState<LlmProviderStatus>();
-  const [consent, allow] = useState(false);
   const [llm, service] = useState<LlmProviderStatus>();
   const [embedding, index] = useState<EmbeddingProviderStatus>();
   const [live, versions] = useState<string[]>([]);
-  const [useAllDocs, allowAll] = useState(true);
+  // 无资料练习保持空范围，读取到知识库列表不能视作用户同意使用全部资料。
+  const [useAllDocs, allowAll] = useState(false);
   const useAllDocuments = !packageId && live.length > 0 && useAllDocs;
   const [loading, load] = useState(true);
   const selected = packages.find(p => p.packageId === packageId);
@@ -74,13 +76,7 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
     try {
       if (start) {
         const receipt = await window.shida.command<'Session.Start'>({...command, type: 'Session.Start'});
-        const session = receipt.result;
-        if (consent && vision?.configured) {
-          // 启动已成功，授权失败仍进入工作台，取图时再次提示。
-          const grant = await allowVision(session.sessionId).catch(() => undefined);
-          if (grant?.result.active) session.grants = [grant.result];
-        }
-        onStart(session, audio.plan);
+        onStart(receipt.result, audio.plan);
       } else {
         if (!await audio.refresh()) {
           setCheck(undefined);
@@ -100,36 +96,33 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
   return <section className="preparation">
     <div className="page scroll">
       <div className="row"><h1>面试准备</h1><div className="spacer"/>
-        <label>场景 <select value={scenario} disabled={busy} onChange={event => {
-          setScenario(event.target.value);
+        <label>场景 <StealthSelect aria-label="场景" value={scenario} disabled={busy} onChange={next => {
+          setScenario(next);
           setCheck(undefined);
-        }}><option value="general">通用面试</option></select></label>
+        }} options={[{value: 'general', label: '通用面试'}]}/></label>
       </div>
       <div className="pair">
         <AudioSetup audio={audio} busy={busy || !online} settings={settings}
             invalidate={() => setCheck(undefined)}/>
         <article className="panel"><h2>回答与资料</h2>
           <div className="m3">
-            <label>岗位面试包<select value={packageId} disabled={loading || busy}
-                onChange={e => {
-                  select(e.target.value);
-                  mode(packages.find(p => p.packageId === e.target.value)?.defaultTriggerMode ?? 'auto');
+            <label>岗位面试包<StealthSelect aria-label="岗位面试包" value={packageId} disabled={loading || busy}
+                onChange={next => {
+                  select(next);
+                  mode(packages.find(p => p.packageId === next)?.defaultTriggerMode ?? 'auto');
                   setCheck(undefined);
-                }}>
-              <option value="">自由练习 · 不绑定面试包</option>
-              {packages.map(p => <option key={p.packageId} value={p.packageId}>{p.name} · v{p.revision}</option>)}
-            </select></label>
+                }}
+                options={[
+                  {value: '', label: '自由练习 · 不绑定面试包'},
+                  ...packages.map(p => ({value: p.packageId, label: p.name + ' · v' + p.revision})),
+                ]}/></label>
             <label>本场问答模式<ModeSelect value={triggerMode} disabled={loading || busy}
                 change={value => { mode(value); setCheck(undefined); }}/></label>
             <label>截图目标屏<DisplayPicker {...capture} detailed/></label>
-            <label className="check"><input type="checkbox" checked={consent}
-                disabled={busy || !vision?.configured} onChange={e => allow(e.target.checked)}/>
-              本场允许截图外发至视觉模型
-            </label>
-            <small>{vision?.configured ? new URL(vision.baseUrl).host + ' (' + vision.model + ')' :
-              '未配置视觉模型，请前往设置'}</small>
-            <p>{llm?.configured ? providers[llm.preset] + ' (' + llm.model + ')' :
-              llm ? '未配置生成服务（仅支持转写与检索）' : '生成服务状态待确认'}</p>
+            <small>{vision?.configured ? '视觉模型：' + providerName(vision) + ' · ' + vision.model :
+              '未配置视觉模型'}</small>
+            <p>{llm?.configured ? '回答模型：' + providerName(llm) + ' · ' + llm.model :
+              llm ? '未配置回答模型' : '回答模型状态待确认'}</p>
             {!packageId && live.length > 0 && <label className="check">
               <input type="checkbox" checked={useAllDocs} disabled={busy || loading}
                   onChange={e => { allowAll(e.target.checked); setCheck(undefined); }}/>
@@ -143,23 +136,33 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
           </div>
         </article>
       </div>
-      <article className="panel boundary"><h2><ShieldCheck/>本场数据边界</h2>
-        <p>问题、回答和定稿字幕保存在本机。{audio.plan.length ?
-          '开始后将所选音轨实时发送至语音识别服务。' : '开场不采集、不发送音频。'}</p>
-        {llm?.configured && <small>生成时问题和命中资料会发往 {llm.baseUrl}。全自动模式会自动发起请求。</small>}
-        {audio.provider?.configured && <small>启用转写时音频接收端：{audio.provider.endpoint}</small>}
-      </article>
-      <article className="panel" aria-live="polite"><h2>预检结果</h2>
-        {!online ? <p role="alert">本机服务未连接，暂不能开始面试。</p> : check ? <>
-          <p>可用能力：{capabilities(check.capabilities)}</p>
-          <p>本场音轨：{audio.plan.map(item => item.source === 'mic' ? '本人麦克风' : '系统声')
-              .join('、') || '仅文字'} · {audio.provider?.configured ? 'ASR 已配置' : '语音不可用'}</p>
-          <p className={check.blockers.length ? 'danger' : 'success'}>
-            阻断项：{check.blockers.join('；') || '无'}</p>
-          <p className="warning">警告：{check.warnings.join('；') || '无'}</p>
-        </> : <p>运行预检，确认本机服务和场景可用。</p>}
-        {error && <p role="alert">{error}</p>}
-      </article>
+      <div className="preflight-strip">
+        <div className="scope-line">
+          <strong><ShieldCheck/>本场数据边界</strong>
+          <span>字幕与问答保存在本机。{audio.plan.length ?
+            '所选音轨发送至语音识别服务。' : '开场不采集、不发送音频。'}</span>
+          {(llm?.configured || vision?.configured || audio.provider?.configured) &&
+            <span className="destinations">
+              {llm?.configured && <span>问题与相关资料 → {new URL(llm.baseUrl).host}</span>}
+              {vision?.configured && <span>主动截图 → {new URL(vision.baseUrl).host}（隐藏后截图快捷键仍可用）</span>}
+              {audio.provider?.configured && <span>转写音频 → {new URL(audio.provider.endpoint).host}</span>}
+            </span>}
+        </div>
+        <div className="check-line" aria-live="polite">
+          <strong><CheckCircle2/>预检结果</strong>
+          {!online ? <span role="alert">本机服务未连接，暂不能开始面试。</span> : check ? <>
+            <span className={check.blockers.length ? 'danger' : 'success'}>
+              阻断项：{check.blockers.join('、') || '无'}</span>
+            {!!check.warnings.length && <span className="warning">警告：{check.warnings.join('、')}</span>}
+            <details><summary>查看能力与音轨</summary>
+              <p>可用能力：{capabilities(check.capabilities)}</p>
+              <p>本场音轨：{audio.plan.map(item => item.source === 'mic' ? '本人麦克风' : '系统声')
+                  .join('、') || '仅文字'} · {audio.provider?.configured ? 'ASR 已配置' : '语音不可用'}</p>
+            </details>
+          </> : <span>开始前请先运行预检。</span>}
+          {error && <span role="alert">{error}</span>}
+        </div>
+      </div>
     </div>
     <footer className="row"><small>{audio.plan.length ? audio.plan.length + ' 路音频外发' : '仅文字练习'}</small><div className="spacer"/>
       <button disabled={!online || busy || loading || (!!packageId && !selected) || audio.loading} onClick={() => void run(false)}><CheckCircle2/>运行预检</button>
@@ -183,28 +186,32 @@ export function Settings({keys, runtime, state, font, setFont}: SettingsProps) {
     {runtime && <LlmSettings key={runtime.serviceEpoch}/>}
     <article className="panel"><h2>窗口外观</h2>
       <AppearanceControls/>
-      <small>百分比表示背景不透明度，只调整底色，不改变文字清晰度。</small>
+      <small>透明度只影响背景。</small>
     </article>
-    <article className="panel"><h2>本机服务 · {runtime ? '已连接' : '未连接'}</h2>
-      {runtime ? <>
-        <p>协议版本 protocolVersion：{runtime.protocolVersion}</p>
-        <p>服务代次 serviceEpoch：{runtime.serviceEpoch}</p>
-        <p>能力：{capabilities(runtime.capabilities)}</p>
-      </> : <p>请检查 uv 或指定的 Python 环境，退出后重启拾答。</p>}
+    <article className="panel"><h2>本机服务：{runtime ? '已连接（v' + runtime.protocolVersion + '）' : '未连接'}</h2>
+      {!runtime && <p>请重启拾答。</p>}
     </article>
-    <article className="panel"><h2>窗口内容保护 · {state.protectionRequested ? '已请求' : '请求失败'}</h2>
-      <p>飞书单窗共享、整屏共享、对端画面与录制结果可能不同。请分别实测，不能保证窗口不可见。</p>
+    <article className="panel"><h2>共享与录屏保护</h2>
+      <p>{state.protectionRequested ?
+        '已请求 Windows 在共享和录屏时隐藏拾答。本机仍可见，部分软件仍可能录到窗口。' :
+        '未能请求 Windows 隐藏拾答，共享和录屏时可能包含窗口。'}共享前请先检查预览。</p>
     </article>
     <article className="panel"><h2>全局热键</h2>
       {keys.map(key => <div className="row binding" key={key.action}>{key.label}
         <div className="spacer"/><kbd>{key.accelerator.replace('CommandOrControl', 'Ctrl / ⌘')}</kbd>
         <span className={key.registered ? 'success' : 'danger'}>{key.registered ? '已注册' : '冲突或注册失败'}</span>
       </div>)}
-      <small>按键不可用时，从系统托盘选择「显示拾答」或「恢复可点」。</small>
+      <small>热键失效时，可从系统托盘恢复窗口。</small>
+      <details className="inset">
+        <summary>面试中的截图快捷键</summary>
+        <p>隐藏拾答后仍可主动截图，框选时只显示选区。单张直接发送，连拍后按发送键一起提交。</p>
+        {CAPTURE_SHORTCUTS.map(([suffix, action, label]) => <div className="row binding" key={action}>
+          {label}<div className="spacer"/><kbd>Ctrl + Shift + {suffix}</kbd>
+        </div>)}
+      </details>
     </article>
-    <article className="panel"><label>正文字号　<select value={font}
-        onChange={event => setFont(Number(event.target.value))}>
-      {[13, 15, 17, 19].map(size => <option key={size} value={size}>{size} px</option>)}
-    </select></label></article>
+    <article className="panel"><label>正文字号　<StealthSelect aria-label="正文字号" value={String(font)}
+        onChange={next => setFont(Number(next))}
+        options={[13, 15, 17, 19].map(size => ({value: String(size), label: size + ' px'}))}/></label></article>
   </section>;
 }

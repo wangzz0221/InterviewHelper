@@ -1,13 +1,14 @@
 /** 设置与知识库共用下载状态。仅显式点击才启动下载，离开页面不终止 Core 的任务。 */
 import type {EmbeddingProviderStatus, ModelDownloadStatus} from '@shida/contracts';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 
 function mb(bytes: number): string {
   return (bytes / 1048576).toFixed(1) + ' MB';
 }
 
 /** 每次进入页面先查询已有任务，后续只在下载中轮询；取消时废弃尚未返回的旧进度。 */
-export function ModelDownload({ready, refresh}: {
+export function ModelDownload({ready, refresh, children}: {
+  children?: ReactNode;
   ready: boolean; refresh: (status: EmbeddingProviderStatus) => void;
 }) {
   const api = window.shida;
@@ -46,7 +47,8 @@ export function ModelDownload({ready, refresh}: {
   }, [api]);
 
   return <div className="model-download">
-    <div className="row">
+    <div className={children ? 'vector-tools' : 'row'}>
+      {children}
       {status?.state === 'downloading' ?
         <button disabled={busy} onClick={() => void update(api.cancelModelDownload, true)}>取消下载</button> :
         <button disabled={busy} onClick={() => void update(api.startModelDownload, true)}>

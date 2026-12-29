@@ -1,6 +1,6 @@
 /** 验证流式前缀、阅读位置、独立滚动以及切换版本时的局部状态。 */
 import {readFileSync} from 'node:fs';
-import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import * as highlighter from '../src/highlight.js';
@@ -10,6 +10,32 @@ import * as sanitizer from '../src/sanitize.js';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('宿主确认写入才提示已复制，1.5 秒恢复并在卸载时清理定时器', async () => {
+  vi.useFakeTimers();
+  try {
+    const copy = vi.fn(async (_text: string) => {});
+    const {unmount} = render(<AnswerView answerVersionId="a" contentFormat="markdown"
+        sourceText={'~~~python\nprint(1)\n~~~'} onCopyCode={copy}/>);
+    const button = screen.getByText('复制代码');
+    copy.mockRejectedValueOnce(new Error('写入失败'));
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByRole('status').textContent).toContain('复制失败');
+    await act(async () => { fireEvent.click(button); });
+    expect(copy).toHaveBeenLastCalledWith('print(1)');
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1499); });
+    expect(button.textContent).toBe('已复制');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(button.textContent).toBe('复制代码');
+    await act(async () => { fireEvent.click(button); });
+    expect(button.textContent).toBe('已复制');
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('FMT-03 流式累计原文', () => {

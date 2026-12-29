@@ -72,7 +72,8 @@ it('最近三题展示最新修订摘要，换行不占字数，悬停保留原�
   revised.versions.push({...question(4, 2).versions[0], text});
   fixture(snapshot([question(1), question(2), question(3), revised]));
   const label = await screen.findByRole('button', {name: '4. 如何评估混合检索效果…'});
-  expect(label.title).toBe(text);
+  expect(label.title).toBe('');
+  expect(label.dataset.tip).toBe(text);
   expect(button('2. 问题2修订1')).toBeTruthy();
   expect(screen.queryByText('1. 问题1修订1')).toBeNull();
   expect(screen.queryByText(/^第 \d+ 题$/)).toBeNull();
@@ -84,14 +85,15 @@ const second = '为什么不直接用纯向量检索，怎么评估效果？';
 it('设置页保存、清除配置，禁止回显明文或转发异常原文', async () => {
   fixture();
   fireEvent.click(await screen.findByText('设置'));
-  const key = await screen.findByLabelText('X-Api-Key') as HTMLInputElement;
+  const card = within(await screen.findByRole('article', {name: '语音识别（豆包 ASR）'}));
+  const key = card.getByLabelText<HTMLInputElement>('API Key');
   expect(key.type).toBe('password');
   expect(screen.getByDisplayValue(ASR_DEFAULTS.endpoint)).toBeTruthy();
   await waitFor(() => expect(key.disabled).toBe(false));
   expect(screen.getByText('800 ms')).toBeTruthy();
   const testKey = 'example-test-value-1234';
   fireEvent.change(key, {target: {value: testKey}});
-  click('保存配置');
+  fireEvent.click(card.getByText('保存'));
   expect(key.value).toBe('');
   expect(window.shida.saveAsrConfig).toHaveBeenCalledWith({...ASR_DEFAULTS, apiKey: testKey});
   await screen.findByText('已配置 ••••••••1234');
@@ -99,10 +101,10 @@ it('设置页保存、清除配置，禁止回显明文或转发异常原文', a
   expect(document.body.textContent).not.toContain(testKey);
   expect(JSON.stringify(localStorage)).not.toContain(testKey);
   vi.mocked(window.shida.clearAsrConfig).mockRejectedValueOnce(new Error('ASR_CONFLICT ' + testKey));
-  click('清除凭据');
+  fireEvent.click(card.getByText('清除'));
   await screen.findByText(/请先停止音轨再更换语音配置/);
   expect(document.body.textContent).not.toContain(testKey);
-  click('清除凭据');
+  fireEvent.click(card.getByText('清除'));
   await screen.findByText('凭据已清除。');
   expect(screen.getByText('未配置')).toBeTruthy();
 });
@@ -112,13 +114,13 @@ it('静音断句滑杆回显已保存值，留空密钥即可调节，清除后�
   vi.mocked(window.shida.asrStatus).mockResolvedValue(configuredAsr(600));
   fireEvent.click(await screen.findByText('设置'));
   await screen.findByText('600 ms');
-  const key = screen.getByLabelText<HTMLInputElement>('X-Api-Key');
-  const card = within(key.closest('article')!);
+  const card = within(screen.getByRole('article', {name: '语音识别（豆包 ASR）'}));
+  const key = card.getByLabelText<HTMLInputElement>('API Key');
   vi.mocked(window.shida.probeAsr).mockResolvedValueOnce({ok: true, message: '豆包语音服务可用'})
       .mockResolvedValueOnce({ok: false, message: '握手失败'});
-  fireEvent.click(card.getByText('测试连通性'));
+  fireEvent.click(card.getByText('测试连接'));
   await card.findByText('豆包语音服务可用');
-  fireEvent.click(card.getByText('测试连通性'));
+  fireEvent.click(card.getByText('测试连接'));
   expect((await card.findByRole('alert')).textContent).toBe('握手失败');
   expect(key.value).toBe('••••••••1234');
   fireEvent.focus(key);
@@ -126,17 +128,17 @@ it('静音断句滑杆回显已保存值，留空密钥即可调节，清除后�
   expect(key.value).toBe('');
   fireEvent.blur(key);
   expect(key.value).toBe('••••••••1234');
-  const slider = screen.getByRole<HTMLInputElement>('slider', {name: '静音断句阈值'});
+  const slider = screen.getByRole<HTMLInputElement>('slider', {name: '静音断句'});
   expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['250', '1200', '50', '600']);
   fireEvent.change(slider, {target: {value: '350'}});
   expect(screen.getByText('350 ms')).toBeTruthy();
-  click('保存配置');
+  fireEvent.click(card.getByText('保存'));
   await screen.findByText(/已加密保存/);
   expect(window.shida.saveAsrConfig).toHaveBeenCalledWith({
     ...ASR_DEFAULTS, apiKey: undefined, silenceDurationMs: 350,
   });
   expect(slider.value).toBe('350');
-  click('清除凭据');
+  fireEvent.click(card.getByText('清除'));
   await screen.findByText('凭据已清除。');
   expect(slider.value).toBe('800');
 });
@@ -160,8 +162,8 @@ it.each(['系统声回环', '本人转写（麦克风）'])('双轨可用时默�
   const system = screen.getByLabelText<HTMLInputElement>('系统声回环');
   const mic = screen.getByLabelText<HTMLInputElement>('本人转写（麦克风）');
   expect([system.checked, mic.checked]).toEqual([true, true]);
-  expect(screen.getByLabelText<HTMLSelectElement>('系统声设备').value).toBe('output');
-  expect(screen.getByLabelText<HTMLSelectElement>('麦克风设备').value).toBe('input');
+  expect(screen.getByLabelText<HTMLButtonElement>('系统声设备').value).toBe('output');
+  expect(screen.getByLabelText<HTMLButtonElement>('麦克风设备').value).toBe('input');
   const disabled = screen.getByLabelText<HTMLInputElement>(label);
   fireEvent.click(disabled);
   expect(disabled.checked).toBe(false);
@@ -197,12 +199,13 @@ it.each([false, true])('预检只枚举设备，先系统声再按授权决定�
   mockDevices();
   fireEvent.click(await screen.findByText('去面试准备'));
   await screen.findByText('扬声器（默认）');
-  expect((screen.getByLabelText('系统声设备') as HTMLSelectElement).value).toBe('output');
-  expect((screen.getByLabelText('麦克风设备') as HTMLSelectElement).value).toBe('input');
+  expect((screen.getByLabelText('系统声设备') as HTMLButtonElement).value).toBe('output');
+  expect((screen.getByLabelText('麦克风设备') as HTMLButtonElement).value).toBe('input');
   click('刷新设备');
   await waitFor(() => expect(button('刷新设备').hasAttribute('disabled')).toBe(false));
   expect(window.shida.audioDevices).toHaveBeenCalledTimes(2);
-  fireEvent.change(screen.getByLabelText('系统声设备'), {target: {value: 'other'}});
+  fireEvent.click(screen.getByLabelText('系统声设备'));
+  fireEvent.click(screen.getAllByRole('option').find(item => item.getAttribute('data-value') === 'other')!);
   if (!openMic) fireEvent.click(screen.getByLabelText('本人转写（麦克风）'));
   click('运行预检');
   await screen.findByText('阻断项：无');
@@ -219,7 +222,8 @@ it('缺少凭据时提示纯文字练习，可跳到设置，未申请任何音�
   const {command} = fixture();
   fireEvent.click(await screen.findByText('去面试准备'));
   fireEvent.click(await screen.findByText('去设置配置'));
-  expect(await screen.findByLabelText('X-Api-Key')).toBeTruthy();
+  const card = within(await screen.findByRole('article', {name: '语音识别（豆包 ASR）'}));
+  expect(card.getByLabelText('API Key')).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
 });
 
@@ -249,9 +253,96 @@ it('预检时已授权的麦克风消失，不静默改用其他设备', async (
   ]});
   click('运行预检');
   await screen.findByText(/设备或语音配置已变化/);
-  expect((screen.getByLabelText('麦克风设备') as HTMLSelectElement).value).toBe('');
+  expect((screen.getByLabelText('麦克风设备') as HTMLButtonElement).value).toBe('');
   expect(button('开始面试').hasAttribute('disabled')).toBe(true);
   expect(command).not.toHaveBeenCalled();
+});
+
+it('无题时字幕只能发新题，收到普通题后支持纯文字追问', async () => {
+  const live = snapshot();
+  live.segments = [segment('解释一下哈希冲突')];
+  const {command, emit} = fixture(live);
+  // 首屏快照可能先于订阅连接到达，等字幕可交互后再模拟点击。
+  const line = await screen.findByText('解释一下哈希冲突');
+  await waitFor(() => expect(line.closest('button')?.disabled).toBe(false));
+  fireEvent.click(line);
+  expect(screen.queryByText(/追问本题|新题问答/)).toBeNull();
+  click('生成问答（1）');
+  await screen.findByText('生成问答（0）');
+  expect(command.mock.calls[0][0].payload).not.toHaveProperty('parentQuestionId');
+  emit({kind: 'snapshot', snapshot: {...snapshot([question(1)]), committedSeq: 2}});
+  fireEvent.change(screen.getByLabelText('手动提问'), {target: {value: '  举个例子  '}});
+  click('追问本题');
+  await waitFor(() => expect(button('追问本题').matches(':disabled')).toBe(true));
+  expect(command.mock.calls[1][0].payload).toMatchObject({text: '举个例子', parentQuestionId: 'q1'});
+  expect(command.mock.calls[1][0].payload).not.toHaveProperty('segmentIds');
+});
+
+it('选中截图题后，两处追问共享真实定稿，底部合并草稿且失败后保留', async () => {
+  const q = question(1);
+  q.sourceKind = 'visual';
+  q.kind = 'coding';
+  q.versions[0].answers[0].status = 'completed';
+  const live = snapshot([q, question(2)]);
+  live.segments = [segment('把变量改为 n')];
+  const {command} = fixture(live);
+  const input = await screen.findByLabelText('手动提问') as HTMLTextAreaElement;
+  click('1. 问题1修订1');
+  const line = screen.getByText('把变量改为 n');
+  await waitFor(() => expect(line.closest('button')?.disabled).toBe(false));
+  for (const trigger of ['追问本题（1）', '追问本题']) {
+    fireEvent.click(line);
+    expect(screen.getByText('追问本题将包含已选 1 句')).toBeTruthy();
+    expect(button('追问本题').matches(':disabled')).toBe(false);
+    click(trigger);
+    await screen.findByText('追问本题（0）');
+    expect(command.mock.calls.at(-1)![0]).toMatchObject({type: 'Question.Ask', payload: {
+      text: '把变量改为 n', parentQuestionId: 'q1', segmentIds: ['seg'],
+    }});
+    // 未固定时提问后默认跟随最新题，再次选回截图题。
+    click('1. 问题1修订1');
+  }
+  fireEvent.click(line);
+  fireEvent.change(input, {target: {value: '  再考虑空数组  '}});
+  command.mockRejectedValueOnce(new Error('离线'));
+  click('追问本题');
+  await screen.findByRole('alert');
+  expect(input.value).toBe('  再考虑空数组  ');
+  expect(line.closest('button')?.getAttribute('aria-pressed')).toBe('true');
+  click('追问本题');
+  await screen.findByText('追问本题（0）');
+  expect(input.value).toBe('');
+  expect(command.mock.calls.at(-1)![0]).toMatchObject({type: 'Question.Ask', payload: {
+    text: '把变量改为 n\n再考虑空数组', parentQuestionId: 'q1', segmentIds: ['seg'],
+  }});
+});
+
+it.each(['工作台', '复盘'])('%s 可复制代码，仅复盘保留整答工具', async page => {
+  const source = '**思路**\n\n~~~python\nprint(1)\n~~~';
+  const live = snapshot([question(1, 1, 1, source)]);
+  if (page === '工作台') {
+    fixture(live);
+  } else {
+    fixture(undefined, [{...live, status: 'ended'}]);
+    fireEvent.click(await screen.findByText('查看详情'));
+  }
+  fireEvent.click(await screen.findByText('复制代码'));
+  await screen.findByText('已复制');
+  if (page === '工作台') {
+    expect(screen.queryByText(/^(查看原文|复制纯文本|复制原文)$/)).toBeNull();
+    const wrap = button('折行');
+    const before = wrap.getAttribute('aria-pressed');
+    fireEvent.click(wrap);
+    expect(wrap.getAttribute('aria-pressed')).not.toBe(before);
+    expect(vi.mocked(window.shida.copyText).mock.calls).toEqual([['print(1)']]);
+    return;
+  }
+  click('复制纯文本');
+  click('复制原文');
+  await waitFor(() => expect(screen.getAllByText('已复制')).toHaveLength(3));
+  expect(vi.mocked(window.shida.copyText).mock.calls).toEqual([
+    ['print(1)'], ['思路\nprint(1)'], [source],
+  ]);
 });
 
 it('真实契约字幕替换、定稿、电平、缺口及多段提问，固定题与手动草稿保持', async () => {
@@ -280,9 +371,10 @@ it('真实契约字幕替换、定稿、电平、缺口及多段提问，固定�
   fireEvent.click(screen.getByText('第一段'));
   emit(audio({...header, type: 'Transcript.Corrected', committedSeq: 5,
     payload: segment('第二段已修订', {revision: 2})}));
-  click('生成问答（2）');
-  await screen.findByText('生成问答（0）');
+  click('新题问答（2）');
+  await screen.findByText('新题问答（0）');
   expect(command).toHaveBeenCalledTimes(1);
+  expect(command.mock.calls[0][0].payload).not.toHaveProperty('parentQuestionId');
   expect(command.mock.calls[0][0]).toMatchObject({type: 'Question.Ask',
     payload: {text: '第一段\n第二段已修订', segmentIds: ['seg-early', 'seg']}});
   expect(screen.getByDisplayValue('待补充')).toBe(input);
@@ -324,7 +416,7 @@ it('模拟转写按时间合并为一次提问，成功清空选区并跟随新�
   await screen.findByText('未开启语音识别（可在设置页配置豆包 API Key）');
   expect(screen.queryByText(first)).toBeNull();
   click('添加模拟分段');
-  expect(button('生成问答（0）').hasAttribute('disabled')).toBe(true);
+  expect(button('新题问答（0）').hasAttribute('disabled')).toBe(true);
   expect(screen.getByText('临时').closest('button')?.disabled).toBe(true);
   click('1. 问题1修订1');
   fireEvent.change(screen.getByLabelText('手动提问'), {target: {value: '独立草稿'}});
@@ -333,9 +425,10 @@ it('模拟转写按时间合并为一次提问，成功清空选区并跟随新�
   expect(document.querySelectorAll('.bubble.sel')).toHaveLength(2);
   click('精简');
   click('完整');
-  click('生成问答（2）');
-  await screen.findByText('生成问答（0）');
+  click('新题问答（2）');
+  await screen.findByText('新题问答（0）');
   expect(command).toHaveBeenCalledTimes(1);
+  expect(command.mock.calls[0][0].payload).not.toHaveProperty('segmentIds');
   expect(command.mock.calls[0][0]).toMatchObject({
     type: 'Question.Ask', sessionId: 'live', payload: {text: first + '\n' + second},
   });
@@ -353,17 +446,19 @@ it('片段支持反选和清空，失败保留选区，重新生成不抢固定�
   click('固定');
   fireEvent.click(screen.getByText(first));
   fireEvent.click(screen.getByText(first));
-  expect(button('生成问答（0）').hasAttribute('disabled')).toBe(true);
+  expect(button('新题问答（0）').hasAttribute('disabled')).toBe(true);
   fireEvent.click(screen.getByText(second));
   click('清空选择');
   expect(document.querySelectorAll('.bubble.sel')).toHaveLength(0);
   fireEvent.click(screen.getByText(first));
   command.mockRejectedValueOnce(new Error('离线'));
-  click('生成问答（1）');
+  click('追问本题（1）');
   await screen.findByRole('alert');
   expect(document.querySelectorAll('.bubble.sel')).toHaveLength(1);
-  click('生成问答（1）');
-  await screen.findByText('生成问答（0）');
+  click('追问本题（1）');
+  await screen.findByText('追问本题（0）');
+  expect(command.mock.calls[1][0].payload).toMatchObject({parentQuestionId: 'q1', text: first});
+  expect(command.mock.calls[1][0].payload).not.toHaveProperty('segmentIds');
   emit({kind: 'snapshot', snapshot: {...snapshot([question(1), question(2), question(3)]), committedSeq: 2}});
   expect(screen.getByText('当前问题 1/3')).toBeTruthy();
   expect(button('取消固定').getAttribute('aria-pressed')).toBe('true');
@@ -383,14 +478,45 @@ it('UI-01 六项导航、历史筛选、详情排版、返回后保留选中行�
   list.scrollTop = 88;
   click('查看详情');
   expect((await screen.findByText('本地回答')).tagName).toBe('STRONG');
+  // 模拟浏览器隐藏列表后重置滚动位置，杜绝仅依赖同一 DOM 节点的假通过。
+  list.scrollTop = 0;
   click('返回列表');
   expect(screen.getByDisplayValue('abc')).toBe(search);
   expect(button('查看详情').closest('tr')?.getAttribute('aria-selected')).toBe('true');
   expect(list.scrollTop).toBe(88);
+  expect(document.activeElement).toBe(button('查看详情'));
   click('设置');
-  expect(screen.getByText(/服务代次 serviceEpoch：epoch/)).toBeTruthy();
+  expect(screen.getByText('本机服务：已连接（v1.0）')).toBeTruthy();
+  expect(screen.queryByText(/serviceEpoch|protocolVersion/)).toBeNull();
   expect(screen.getByText('冲突或注册失败')).toBeTruthy();
-  expect(screen.getByText(/飞书单窗共享/)).toBeTruthy();
+  expect(screen.getByText(/已请求 Windows.*共享前请先检查预览/)).toBeTruthy();
+});
+
+it('删除仅作用于当前筛选的勾选行，确认一次，删除失败保持记录', async () => {
+  const data = ['技术一面', '技术二面', '业务面'].map((packageName, index) => ({
+    ...snapshot(), status: 'ended' as const, sessionId: 's' + index, packageName,
+  }));
+  fixture(undefined, data);
+  const api = window.shida;
+  await screen.findByText('业务面');
+  fireEvent.click(screen.getByLabelText(/选择 业务面/));
+  fireEvent.change(screen.getByLabelText('搜索面试记录'), {target: {value: '技术'}});
+  expect(screen.queryByText(/删除选中/)).toBeNull();
+  fireEvent.click(screen.getByLabelText('全选当前筛选结果'));
+  click('删除选中（2）'); click('取消');
+  expect(api.deleteSessions).not.toHaveBeenCalled();
+  click('删除选中（2）'); click('确认删除');
+  await screen.findByText('没有匹配的记录');
+  expect(api.deleteSessions).toHaveBeenCalledExactlyOnceWith(['s0', 's1']);
+  click('清空筛选');
+  expect(screen.getByText('业务面')).toBeTruthy();
+  vi.mocked(api.deleteSessions).mockRejectedValueOnce(new Error('测试异常'));
+  fireEvent.click(screen.getByRole('button', {name: /删除记录 业务面/})); click('确认删除');
+  await screen.findByRole('alert');
+  expect(screen.getByText('业务面')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name: /删除记录 业务面/})); click('确认删除');
+  await screen.findByText('还没有面试记录');
+  expect(api.deleteSessions).toHaveBeenLastCalledWith(['s2']);
 });
 
 it('UI-02 空态引导、阻断项禁止启动，预检通过后进入工作台并可结束', async () => {
@@ -412,7 +538,8 @@ it('UI-02 空态引导、阻断项禁止启动，预检通过后进入工作台�
   expect(screen.queryByRole('navigation')).toBeNull();
   click('结束面试');
   await screen.findByText('面试记录');
-  expect(off).toHaveBeenCalledOnce();
+  // 首页 DOM 提交和工作台 useEffect 清理分属两步，必须等退订完成再核对次数。
+  await waitFor(() => expect(off).toHaveBeenCalledOnce());
   expect(command.mock.calls.map(([cmd]) => cmd.type)).toEqual([
     'Session.Preflight', 'Session.Preflight', 'Session.Start', 'Session.End',
   ]);

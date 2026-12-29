@@ -4,7 +4,7 @@ import {act, cleanup, fireEvent, screen, waitFor, within} from '@testing-library
 import type {Citation, DocumentSummary, InterviewPackage, QuestionCandidate} from '@shida/contracts';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {header, segment} from './audioFixtures';
-import {button, click, fixture, question, snapshot} from './uiFixture';
+import {button, click, fixture, question, selectOption, snapshot} from './uiFixture';
 
 declare const jsdom: {window: Window};
 beforeEach(() => vi.stubGlobal('localStorage', jsdom.window.localStorage));
@@ -31,7 +31,12 @@ const pack: InterviewPackage = {
 };
 
 function change(label: string, value: string) {
-  fireEvent.change(screen.getByLabelText(label), {target: {value}});
+  const element = screen.getByLabelText(label);
+  if (element.tagName === 'BUTTON' && element.getAttribute('role') === 'combobox') {
+    selectOption(element, value);
+    return;
+  }
+  fireEvent.change(element, {target: {value}});
 }
 
 async function ready(label: string) {
@@ -57,17 +62,19 @@ it('RAG-06 文件与粘贴入库、试搜、两步授权和撤销不扩大范围
   fireEvent.click(await screen.findByText('知识库'));
   await ready('选择文件导入');
   change('导入后同时绑定到岗位包', 'p');
+  click('粘贴文字');
   change('资料类型', 'project'); change('粘贴文本', '本地摘录');
   click('粘贴文本入库');
-  await screen.findByText('项目手册');
+  await screen.findByRole('heading', {name: '项目手册'});
   expect(api.importTextDocument).toHaveBeenCalledWith({bindPackageId: 'p', docKind: 'project', text: '本地摘录', title: ''});
-  click('选择文件导入');
-  await screen.findByText('本地笔记');
+  click('导入资料'); click('导入文件'); click('选择文件导入');
+  await screen.findByRole('heading', {name: '本地笔记'});
   expect(api.pickAndImportDocument).toHaveBeenCalledWith({bindPackageId: 'p', docKind: 'project', title: ''});
+  click('检索试搜');
   change('查询词', '召回率'); click('试搜');
   await screen.findByText('召回率提升 9%');
   expect(api.searchLibrary).toHaveBeenCalledWith({query: '召回率', documentVersionIds: ['v', 'v2']});
-  click('重建向量索引');
+  click('向量索引'); click('重建向量索引');
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText(/已授权外发：项目手册/)).toBeTruthy();
   expect(dialog.getByText(/仅限本地.*本地笔记/)).toBeTruthy();
@@ -77,11 +84,13 @@ it('RAG-06 文件与粘贴入库、试搜、两步授权和撤销不扩大范围
   expect(api.rebuildIndex).toHaveBeenCalledWith({previewId: 'ticket'});
   await screen.findByText(/已提交重建/);
   vi.mocked(api.listDocuments).mockResolvedValue([{...doc, parseStatus: 'revoked'}, local]);
+  click('我的资料');
+  fireEvent.click(within(screen.getByRole('group', {name: '资料列表'})).getByText('项目手册'));
   fireEvent.click(screen.getAllByText('撤销停用')[0]);
-  await screen.findByText(/已撤销/);
+  await screen.findByText(/已撤销，不再参与检索/);
   expect(api.revokeDocument).toHaveBeenCalledWith('d');
   expect(screen.queryByText('召回率提升 9%')).toBeNull();
-  fireEvent.click(screen.getAllByText('彻底删除')[0]);
+  fireEvent.click(screen.getAllByText('删除资料')[0]);
   expect(screen.getByRole('dialog').textContent).toContain('所有面试包将失去该资料');
   click('取消');
   expect(api.deleteDocument).not.toHaveBeenCalled();
@@ -96,27 +105,34 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
   const analyzed: InterviewPackage = {...pack, defaultTriggerMode: 'semi', documentVersionIds: ['v'],
     revision: 3, versionId: 'v3', matrix: [{category: 'explicit', requirement: '熟悉 RAG',
       evidenceSummary: '只有教程', judgment: 'knowledge_only', followUps: ['如何测量？'], actionAdvice: '补充实测'}]};
-  vi.mocked(api.analyzePackage).mockResolvedValue(analyzed);
+  vi.mocked(api.llmStatus).mockResolvedValue({...await api.llmStatus(), configured: true});
+  vi.mocked(api.analyzePackage).mockResolvedValue({...analyzed, analysisSource: 'ai'});
   fireEvent.click(await screen.findByText('面试包'));
   await ready('新建岗位包'); click('新建岗位包');
-  await screen.findByText('添加项目卡');
+  expect(api.createPackage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('回答偏好与热词纠错'));
   change('默认触发模式', 'semi');
   change('原始 JD', '熟悉 RAG');
   fireEvent.click(screen.getByLabelText(/项目资料 · 项目手册/));
+  fireEvent.click(screen.getByText(/项目补充/));
   click('添加项目卡');
   change('项目名', '检索评测');
+  fireEvent.click(screen.getByText('团队分工与补充记录'));
   change('团队目标 / 项目整体工作', '上线');
   change('本人职责 / 我实际做过', '指标计算');
-  click('本地拆解匹配');
+  click('岗位分析');
+  click('AI 深度解析');
   await screen.findByText('仅知识非履历');
-  expect(api.updatePackage).toHaveBeenCalledWith(expect.objectContaining({
+  expect(api.updatePackage).not.toHaveBeenCalled();
+  expect(api.createPackage).toHaveBeenCalledWith(expect.objectContaining({
+    rawJd: '熟悉 RAG', defaultTriggerMode: 'semi',
     documentVersionIds: ['v'], projectCards: [expect.objectContaining({teamWork: '上线', myRole: '指标计算'})],
   }));
-  expect(api.analyzePackage).toHaveBeenCalledWith({packageId: 'p', useLlm: false});
+  expect(api.analyzePackage).toHaveBeenCalledWith({packageId: 'p', useLlm: true});
   vi.mocked(api.listPackages).mockResolvedValue([analyzed]);
   click('以此包去面试准备');
   await ready('运行预检');
-  expect((screen.getByLabelText('问答触发模式') as HTMLSelectElement).value).toBe('semi');
+  expect((screen.getByLabelText('问答触发模式') as HTMLButtonElement).value).toBe('semi');
   change('问答触发模式', 'manual');
   click('运行预检');
   await screen.findByText('阻断项：无');
@@ -136,7 +152,8 @@ it('QUE-02/03 与 LLM-05 三模式、候选修改确认及忽略、单次要求�
   const {emit, command} = fixture(live);
   await screen.findByText('服务限流');
   fireEvent.click(screen.getByText('引用依据（1）'));
-  expect(screen.getByText(/指标冲突：单位不一致/)).toBeTruthy();
+  expect(screen.queryByText(/指标冲突：单位不一致/)).toBeNull();
+  expect(screen.queryByText(/召回率提升|项目手册/)).toBeNull();
   expect(screen.getByText('该资料已撤销')).toBeTruthy();
   click('追问 · 查看父题');
   expect(screen.getByText('当前问题 1/2')).toBeTruthy();
@@ -155,11 +172,14 @@ it('QUE-02/03 与 LLM-05 三模式、候选修改确认及忽略、单次要求�
   update(candidate);
   click('修改后生成');
   change('修改候选问题', '如何评测？');
-  change('单次补充要求', '用英文');
+  expect(screen.queryByLabelText('单次补充要求')).toBeNull();
+  expect(screen.queryByText(/单次补充要求/)).toBeNull();
+  expect(screen.getByLabelText<HTMLTextAreaElement>('手动提问').placeholder).not.toContain('练习');
   click('确认生成');
-  await waitFor(() => expect((screen.getByLabelText('单次补充要求') as HTMLInputElement).value).toBe(''));
+  await ready('确认生成');
   expect(command.mock.calls.at(-1)?.[0]).toMatchObject({type: 'Question.Confirm',
-    payload: {candidateId: 'a', editedText: '如何评测？', oneShotInstruction: '用英文'}});
+    payload: {candidateId: 'a', editedText: '如何评测？'}});
+  expect(command.mock.calls.at(-1)?.[0].payload).not.toHaveProperty('oneShotInstruction');
   update({...candidate, status: 'confirmed'});
   update({...candidate, candidateId: 'b'}); click('忽略');
   expect(command.mock.calls.at(-1)?.[0]).toMatchObject({type: 'Question.Dismiss', payload: {candidateId: 'b'}});
@@ -177,6 +197,7 @@ it.each(['compact', 'collapse'] as const)('TRN-01 译文只附在系统声，切
   live.segments = [segment('介绍你的项目')];
   const {command, emit, control} = fixture(live);
   await screen.findByText('介绍你的项目');
+  await waitFor(() => expect(screen.getByLabelText('实时翻译').matches(':disabled')).toBe(false));
   change('实时翻译', 'en-US');
   expect(command.mock.calls[0][0]).toMatchObject({type: 'Translation.SetEnabled',
     payload: {enabled: true, targetLanguage: 'en-US'}});
@@ -186,36 +207,50 @@ it.each(['compact', 'collapse'] as const)('TRN-01 译文只附在系统声，切
   const payload = {sessionId: 'live', segmentId: 'seg', translatedText: 'Your project', targetLanguage: 'en-US'};
   emit({kind: 'interview', event: {...header, committedSeq: 3, type: 'Transcript.Translated', payload}});
   expect(screen.getByText('Your project').closest('.bubble')).toBeTruthy();
+  emit({kind: 'audio', event: {...header, committedSeq: 4, type: 'Transcript.Corrected',
+    payload: segment('更正后的项目', {revision: 2})}});
+  expect(screen.queryByText('Your project')).toBeNull();
   await act(() => control(layout));
   expect(screen.queryByLabelText('实时翻译')).toBeNull();
   expect(command.mock.calls[1][0]).toMatchObject({type: 'Translation.SetEnabled', payload: {enabled: false}});
-  emit({kind: 'interview', event: {...header, committedSeq: 4, type: 'Translation.StateChanged', payload: translation}});
-  emit({kind: 'interview', event: {...header, committedSeq: 5, type: 'Transcript.Translated',
+  emit({kind: 'interview', event: {...header, committedSeq: 5, type: 'Translation.StateChanged', payload: translation}});
+  emit({kind: 'interview', event: {...header, committedSeq: 6, type: 'Transcript.Translated',
     payload: {...payload, translatedText: '迟到译文'}}});
   expect(screen.queryByText('迟到译文')).toBeNull();
 });
 
-it('设置页凭据只回填掩码，四层预览的单次要求不持久化', async () => {
+it('设置页凭据只回填掩码，回答偏好仅保留单框并关闭隐藏短答开关，全页无原生 select', async () => {
   fixture();
   const api = window.shida;
   vi.mocked(api.saveLlmConfig).mockImplementation(async ({preset, model, baseUrl}) =>
     ({preset, model, baseUrl, configured: true, maskedKey: '••••••••only'}));
   vi.mocked(api.savePrompts).mockImplementation(async input => input);
   fireEvent.click(await screen.findByText('设置'));
-  await ready('保存回答服务');
-  change('回答生成 API Key', 'fake-only');
-  change('生成服务预设', 'qwen');
-  expect((screen.getByLabelText('回答生成 API Key') as HTMLInputElement).value).toBe('');
-  change('回答生成 API Key', 'new-only');
-  click('保存回答服务');
-  await screen.findByText('回答服务已保存');
-  expect(api.saveLlmConfig).toHaveBeenCalledWith(expect.objectContaining({model: 'qwen-plus', apiKey: 'new-only'}));
-  expect((screen.getByLabelText('回答生成 API Key') as HTMLInputElement).value).toBe('••••••••only');
-  change('全局偏好', '简练'); change('预览单次要求', '英文');
-  await waitFor(() => expect(api.previewPrompts).toHaveBeenCalledWith(expect.objectContaining({oneShotInstruction: '英文'})));
-  click('保存提示词偏好');
-  await screen.findByText('提示词偏好已保存');
-  expect(vi.mocked(api.savePrompts).mock.calls[0][0]).not.toHaveProperty('oneShotInstruction');
+  const chat = within(await screen.findByRole('article', {name: '模型调用'}));
+  await waitFor(() => expect(chat.getByText('保存').matches(':disabled')).toBe(false));
+  expect(document.querySelectorAll('select')).toHaveLength(0);
+  fireEvent.change(chat.getByLabelText('API Key'), {target: {value: 'fake-only'}});
+  selectOption(chat.getByLabelText('服务商'), 'qwen');
+  expect(chat.getByLabelText<HTMLInputElement>('API Key').value).toBe('');
+  fireEvent.change(chat.getByLabelText('API Key'), {target: {value: 'new-only'}});
+  fireEvent.click(chat.getByText('保存'));
+  await screen.findByText('模型配置已保存');
+  expect(api.saveLlmConfig).toHaveBeenCalledWith(expect.objectContaining({model: 'qwen-flash', apiKey: 'new-only'}));
+  expect(chat.getByLabelText<HTMLInputElement>('API Key').value).toBe('••••••••only');
+  const prefCard = within(screen.getByRole('article', {name: '回答偏好'}));
+  expect(prefCard.queryAllByRole('textbox')).toHaveLength(1);
+  expect(screen.queryByText(/先给口语化短答结论/)).toBeNull();
+  expect(screen.queryByText(/回答语言/)).toBeNull();
+  expect(screen.queryByText(/场景模板|岗位模拟/)).toBeNull();
+  change('全局偏好', '口语自然，不超过 150 字');
+  fireEvent.click(prefCard.getByText('保存'));
+  await screen.findByText('回答偏好已保存');
+  expect(api.savePrompts).toHaveBeenCalledWith({
+    globalPref: '口语自然，不超过 150 字',
+    scenarioTemplate: '',
+    outputLanguage: 'zh-CN',
+    shortSummaryFirst: false,
+  });
 });
 
 it('两个模型槽只显示各自掩码，留空复用、编辑换密钥、切换地址清空且拒绝粘贴掩码', async () => {
@@ -237,23 +272,29 @@ it('两个模型槽只显示各自掩码，留空复用、编辑换密钥、切�
   expect(vector.value).toBe('');
   fireEvent.blur(vector);
   expect(vector.value).toBe(cloud.maskedKey);
-  change('主模型 ID', 'model2'); click('保存回答服务');
-  change('向量模型 ID', 'embed2'); click('保存向量配置');
+  const llmCard = within(chat.closest('article')!);
+  const vectorCard = within(vector.closest('article')!);
+  fireEvent.change(llmCard.getByLabelText('问答模型'), {target: {value: 'model2'}});
+  fireEvent.click(llmCard.getByText('保存'));
+  fireEvent.change(vectorCard.getByLabelText('模型'), {target: {value: 'embed2'}});
+  fireEvent.click(vectorCard.getByText('保存'));
   await screen.findByText('向量配置已保存');
   expect(vi.mocked(api.saveLlmConfig).mock.calls[0][0].apiKey).toBeUndefined();
   expect(vi.mocked(api.saveEmbeddingConfig).mock.calls[0][0]).toMatchObject({model: 'embed2', apiKey: undefined});
   fireEvent.focus(chat);
-  change('回答生成 API Key', 'xx•yy'); click('保存回答服务');
-  await ready('保存回答服务');
+  fireEvent.change(chat, {target: {value: 'xx•yy'}});
+  fireEvent.click(llmCard.getByText('保存'));
+  await waitFor(() => expect(llmCard.getByText('保存').matches(':disabled')).toBe(false));
   expect(api.saveLlmConfig).toHaveBeenCalledTimes(1);
   fireEvent.focus(chat);
-  change('回答生成 API Key', 'new-test-key'); click('保存回答服务');
-  await ready('保存回答服务');
+  fireEvent.change(chat, {target: {value: 'new-test-key'}});
+  fireEvent.click(llmCard.getByText('保存'));
+  await waitFor(() => expect(llmCard.getByText('保存').matches(':disabled')).toBe(false));
   expect(vi.mocked(api.saveLlmConfig).mock.calls.at(-1)?.[0].apiKey).toBe('new-test-key');
-  change('生成 Base URL', 'https://other.invalid');
-  change('向量 Base URL', 'https://new.invalid');
-  for (const name of ['回答生成 API Key', '云端向量 API Key']) {
-    expect(screen.getByLabelText<HTMLInputElement>(name).value).toBe('');
+  fireEvent.change(llmCard.getByLabelText('接口地址'), {target: {value: 'https://other.invalid'}});
+  fireEvent.change(vectorCard.getByLabelText('接口地址'), {target: {value: 'https://new.invalid'}});
+  for (const card of [llmCard, vectorCard]) {
+    expect(card.getByLabelText<HTMLInputElement>('API Key').value).toBe('');
   }
 });
 
@@ -267,6 +308,8 @@ it('本地模型下载显示进度，可取消、跳转并在轮询完成后刷�
   vi.mocked(api.openBgeModelPage).mockResolvedValue(undefined);
   fireEvent.click(await screen.findByText('设置'));
   await ready('一键下载本地向量模型');
+  const tools = button('一键下载本地向量模型').closest('.vector-tools');
+  expect(tools?.querySelectorAll('button')).toHaveLength(3);
   vi.mocked(api.modelDownloadStatus).mockResolvedValue(downloading);
   click('打开 BGE 模型官方页 ↗');
   expect(api.openBgeModelPage).toHaveBeenCalledExactlyOnceWith();
@@ -290,6 +333,7 @@ it('知识库快捷下载就绪后允许重建，绝不自行发起下载或建�
   const local = await api.embeddingStatus();
   vi.mocked(api.startModelDownload).mockResolvedValue({...await api.modelDownloadStatus(), state: 'completed'});
   fireEvent.click(await screen.findByText('知识库'));
+  await ready('向量索引'); click('向量索引');
   await ready('一键下载本地向量模型');
   expect(api.startModelDownload).not.toHaveBeenCalled();
   expect(button('重建向量索引').matches(':disabled')).toBe(true);
@@ -305,8 +349,8 @@ it.each([true, false])('自由练习只计入未撤销资料，预检与开场�
   vi.mocked(window.shida.listPackages).mockResolvedValue([pack]);
   fireEvent.click(await screen.findByText('去面试准备'));
   const box = await screen.findByLabelText<HTMLInputElement>(/自由练习允许检索当前知识库资料（共 1 份）/);
-  expect(box.checked).toBe(true);
-  if (!enabled) fireEvent.click(box);
+  expect(box.checked).toBe(false);
+  if (enabled) fireEvent.click(box);
   expect(screen.getByText(enabled ? /生效资料 1 份/ : /本次自由练习不检索知识库资料/)).toBeTruthy();
   change('岗位面试包', 'p');
   expect(screen.getByText(/当前岗位包尚未勾选/)).toBeTruthy();
@@ -319,33 +363,133 @@ it.each([true, false])('自由练习只计入未撤销资料，预检与开场�
   for (const [cmd] of command.mock.calls) expect(cmd.payload).toMatchObject({useAllDocuments: enabled});
 });
 
-it('面试包放弃修改、AI 外发和删除均需要页面内确认', async () => {
+it('面试包的放弃和删除保留确认，AI 外发单次点击且不使用本地回退', async () => {
   fixture();
   const api = window.shida;
-  vi.mocked(api.listPackages).mockResolvedValue([pack, {...pack, packageId: 'other', name: '第二岗位'}]);
+  vi.mocked(api.listPackages).mockResolvedValue([{...pack, rawJd: '熟悉 RAG'},
+    {...pack, packageId: 'other', name: '第二岗位'}]);
   vi.mocked(api.llmStatus).mockResolvedValue({...await api.llmStatus(), configured: true});
-  vi.mocked(api.analyzePackage).mockResolvedValue(pack);
+  vi.mocked(api.analyzePackage).mockResolvedValue({...pack, rawJd: '熟悉 RAG', analysisSource: 'ai'});
   fireEvent.click(await screen.findByText('面试包'));
-  await ready('AI 深度拆解');
+  await screen.findByLabelText('包名称');
   change('包名称', '未保存');
   click('新建岗位包');
-  expect(screen.getByRole('dialog').textContent).toContain('放弃当前未保存');
+  const modal = screen.getByRole<HTMLDialogElement>('dialog', {name: '确认放弃'});
+  expect(modal.tagName).toBe('DIALOG');
+  expect(modal.classList.contains('modal-dialog')).toBe(true);
+  expect(modal.open).toBe(true);
+  expect(modal.textContent).toContain('放弃当前未保存');
   click('取消');
   expect(api.createPackage).not.toHaveBeenCalled();
   expect(screen.getByDisplayValue('未保存')).toBeTruthy();
-  change('岗位包列表', 'other'); click('确认放弃');
+  fireEvent.click(screen.getByText('第二岗位')); click('确认放弃');
   expect(screen.getByLabelText<HTMLInputElement>('包名称').value).toBe('第二岗位');
-  change('岗位包列表', 'p'); click('AI 深度拆解');
-  expect(screen.getByRole('dialog').textContent).toContain('https://api.deepseek.com');
+  fireEvent.click(screen.getByText('通用面试'));
+  click('岗位分析'); await ready('AI 深度解析');
+  expect(screen.getByText(/api.deepseek.com/)).toBeTruthy();
+  expect(screen.queryByText('本地拆解匹配')).toBeNull();
   expect(api.analyzePackage).not.toHaveBeenCalled();
-  click('确认外发并分析');
-  await screen.findByText('岗位分析已更新');
+  click('AI 深度解析');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await screen.findByText('AI 岗位分析已更新');
   expect(api.analyzePackage).toHaveBeenCalledWith({packageId: 'p', useLlm: true});
+  vi.mocked(api.analyzePackage).mockResolvedValue({analysisSource: 'failed', analysisError: '回答服务限流'});
+  click('AI 深度解析');
+  await screen.findByText(/回答服务限流。本次未更新分析/);
+  expect(api.analyzePackage).toHaveBeenCalledTimes(2);
   click('删除岗位包');
   expect(api.deletePackage).not.toHaveBeenCalled();
   click('确认删除');
   await ready('新建岗位包');
   expect(api.deletePackage).toHaveBeenCalledWith('p');
+});
+
+it('一个自我介绍输入框兼容旧三稿，改名不丢稿，主动清空后不会回显短稿', async () => {
+  fixture();
+  const api = window.shida;
+  const selfIntro = {sec30: '旧短稿', sec60: ' ', sec90: '旧长稿'};
+  vi.mocked(api.listPackages).mockResolvedValue([{...pack, selfIntro}]);
+  vi.mocked(api.updatePackage).mockImplementation(async value => ({
+    ...value, versionId: 'v' + (value.revision + 1), revision: value.revision + 1,
+  }));
+  fireEvent.click(await screen.findByText('面试包'));
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('自我介绍')).value).toBe('旧长稿');
+  expect(screen.getAllByLabelText(/自我介绍/)).toHaveLength(1);
+  change('公司', '示例公司'); click('保存面试包');
+  await screen.findByText('面试包已保存');
+  expect(api.updatePackage).toHaveBeenCalledWith(expect.objectContaining({selfIntro}));
+  change('自我介绍', '我的单稿'); click('保存面试包');
+  await screen.findByText('面试包已保存');
+  expect(vi.mocked(api.updatePackage).mock.calls[1][0]).toMatchObject({
+    versionId: 'v2', selfIntro: {sec30: '', sec60: '我的单稿', sec90: ''},
+  });
+  change('自我介绍', ''); click('保存面试包');
+  await screen.findByText('面试包已保存');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('自我介绍').value).toBe('');
+  expect(vi.mocked(api.updatePackage).mock.calls[2][0].selfIntro).toEqual(pack.selfIntro);
+});
+
+it('搜索、练习和侧栏导航共用一份草稿，取消离开不重置，确认后才切页', async () => {
+  fixture();
+  const api = window.shida;
+  vi.mocked(api.listPackages).mockResolvedValue([{...pack, predictedQuestions: [{
+    qaId: 'q', category: 'project', question: '如何评估？', intent: '指标',
+    referenceAnswer: '示例', mastered: false,
+  }]}, {...pack, name: '目标岗位', company: '示例科技', packageId: 'p2'}]);
+  fireEvent.click(await screen.findByText('面试包'));
+  await screen.findByLabelText('包名称');
+  change('搜索面试包', '示例科技');
+  expect(screen.queryByText('通用面试')).toBeNull();
+  expect(screen.getByText('目标岗位')).toBeTruthy();
+  change('自我介绍', '待保存内容');
+  click('模拟练习');
+  fireEvent.click(screen.getByLabelText('已掌握'));
+  click('知识库'); click('取消');
+  expect(screen.getByText(/已掌握 1 \/ 1/)).toBeTruthy();
+  click('基本资料');
+  expect(screen.getByDisplayValue('待保存内容')).toBeTruthy();
+  click('知识库'); click('确认放弃');
+  await ready('选择文件导入');
+  expect(api.updatePackage).not.toHaveBeenCalled();
+});
+
+it('知识库筛选只匹配本地标题与类型，切换资料不展示旧分块', async () => {
+  fixture();
+  const api = window.shida;
+  const other = {...doc, documentId: 'other', versionId: 'v2', title: '中文简历', docKind: 'resume' as const};
+  vi.mocked(api.listDocuments).mockResolvedValue([doc, other]);
+  vi.mocked(api.getDocumentDetail).mockResolvedValue({...doc, chunks: [{
+    chunkId: 'c1', versionId: 'v', ordinal: 0, titlePath: '指标', text: '项目独有摘录',
+    charStart: 0, charEnd: 6,
+  }]});
+  fireEvent.click(await screen.findByText('知识库'));
+  await ready('分块详情'); click('分块详情');
+  await screen.findByText('项目独有摘录');
+  change('筛选资料类型', 'resume');
+  expect(screen.queryByText('项目独有摘录')).toBeNull();
+  expect(screen.getByRole('heading', {name: '中文简历'})).toBeTruthy();
+  change('搜索资料', '手册');
+  expect(screen.getByText('没有匹配的资料')).toBeTruthy();
+  click('清空筛选');
+  expect(screen.getByRole('heading', {name: '项目手册'})).toBeTruthy();
+  expect(api.searchLibrary).not.toHaveBeenCalled();
+});
+
+it('打开已有建库任务时可以直接取消，结束后恢复本地重建', async () => {
+  fixture();
+  const api = window.shida;
+  const local = {...await api.embeddingStatus(), localModelReady: true};
+  vi.mocked(api.embeddingStatus).mockResolvedValue(local);
+  vi.mocked(api.listDocuments).mockResolvedValueOnce([{...doc, parseStatus: 'indexing'}])
+      .mockResolvedValue([doc]);
+  vi.mocked(api.cancelIndexRebuild).mockResolvedValue(local);
+  fireEvent.click(await screen.findByText('知识库'));
+  await ready('向量索引'); click('向量索引');
+  expect(button('重建向量索引').matches(':disabled')).toBe(true);
+  click('取消重建');
+  await ready('重建向量索引');
+  expect(api.cancelIndexRebuild).toHaveBeenCalledOnce();
+  expect(screen.queryByText('取消重建')).toBeNull();
 });
 
 it('穿透工具栏改用热区内的循环按钮，按事件更新模式提示', async () => {

@@ -65,6 +65,10 @@ function projectAudio(current: ViewSnapshot, event: AudioEvent): ViewSnapshot {
   }
   next.segments = [...current.segments.filter(item => segmentKey(item) !== key), segment]
       .sort((a, b) => a.startMs - b.startMs);
+  if (event.type === 'Transcript.Corrected' && segment.segmentId in current.translations) {
+    next.translations = {...current.translations};
+    delete next.translations[segment.segmentId];
+  }
   return withPartials(next, partials.filter(item => segmentKey(item) !== key));
 }
 

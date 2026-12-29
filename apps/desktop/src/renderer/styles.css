@@ -45,7 +45,8 @@
   /* 背景调得很淡时，细小描边仍能把字形和下层窗口内容分开。 */
   text-shadow: 0 1px 2px var(--outline);
 }
-* { box-sizing: border-box; }
+/* 强制全窗口维持系统标准箭头光标，防止整屏共享时隐藏窗口上方的鼠标在空白处突然变成小手或输入竖线而暴露。 */
+*, *::before, *::after { box-sizing: border-box; cursor: default !important; }
 body, h1, h2, p { margin: 0; }
 body { overflow: hidden; }
 .app, .shell, .preparation, .records, .qa, nav, .empty {
@@ -68,7 +69,6 @@ button, input, select, textarea {
   padding: 7px 12px;
   min-width: 0;
 }
-button, select { cursor: pointer; }
 button, .row, .titlebar, .brand, .search, h2, .toolbar, .segments {
   display: flex;
   align-items: center;
@@ -82,7 +82,7 @@ button {
   user-select: none;
 }
 button:not(:disabled):hover { background: var(--pale); color: var(--blue); }
-button:disabled { cursor: not-allowed; color: var(--muted); }
+button:disabled { color: var(--muted); }
 button.primary { background: var(--primary); border-color: var(--primary); color: white; text-shadow: none; }
 button.primary:disabled { background: var(--pale); color: var(--muted); border-color: var(--line); }
 input::placeholder, textarea::placeholder { color: var(--muted); }
@@ -186,7 +186,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; background:
 .audio-setup .link { display: inline-flex; }
 .device { display: grid; gap: 6px; margin-top: 12px; }
 .device label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-.device select { width: 100%; }
+.device select, .device .stealth-select { width: 100%; }
 .device select:disabled { color: var(--muted); }
 .audio-setup, .pair > .panel { min-width: 0; }
 kbd { background: var(--pale); padding: 4px 9px; border-radius: 5px; font-size: 13px; }
@@ -212,7 +212,90 @@ footer { padding: 15px 32px; border-top: 1px solid var(--line); }
 .appearance .segments { gap: 2px; background: var(--pale); padding: 2px; border-radius: 7px; }
 .appearance button { padding: 4px 8px; background: transparent; border: none; }
 .appearance button[aria-pressed=true] { background: var(--tint); box-shadow: inset 0 0 0 1px var(--blue); }
-.appearance input { width: 88px; padding: 0; margin: 0; cursor: pointer; app-region: no-drag; }
+.appearance input { width: 88px; padding: 0; margin: 0; app-region: no-drag; }
+
+/* 窗口内纯 DOM 隐身下拉框与居中模态弹窗（不创建系统子窗口，100% 继承内容保护）。 */
+.stealth-select {
+  justify-content: space-between;
+  font-weight: 400;
+  text-align: left;
+  gap: 6px;
+}
+.stealth-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.stealth-menu {
+  position: fixed;
+  z-index: 60;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgb(var(--side));
+  box-shadow: 0 10px 30px #0006;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stealth-option-wrap { display: flex; flex-direction: column; }
+.stealth-group {
+  padding: 5px 10px 2px;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.stealth-option {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 6px 10px;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.stealth-option[aria-selected=true] { color: var(--blue); font-weight: 600; }
+.stealth-option:is([data-highlight=true], :hover):not(:disabled) { background: var(--tint); }
+
+.stealth-tooltip {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgb(var(--side));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px #0006;
+}
+
+.modal-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(420px, 90vw);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: inherit;
+  background: rgb(var(--side));
+  box-shadow: 0 15px 55px #0005;
+  overflow-wrap: anywhere;
+}
+.modal-dialog::backdrop { background: rgb(4 10 22 / .55); }
+.modal-dialog h2 { display: block; max-height: 26vh; overflow: auto; }
+.modal-dialog p { margin: 12px 0 22px; color: var(--muted); font-size: 14px; }
+.modal-dialog .row { justify-content: flex-end; margin: 0; }
+.modal-dialog button.danger { background: #be3541; color: white; border-color: transparent; }
+.modal-dialog button.danger:hover { background: #9d2330; color: white; }
 .appearance output { min-width: 36px; font-variant-numeric: tabular-nums; }
 .panel .appearance { margin: 12px 0; }
 .panel .appearance input { width: 160px; }

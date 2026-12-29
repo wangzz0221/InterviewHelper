@@ -1,0 +1,29 @@
+/* 首页始终保留同一个表格节点；详情和列表分别滚动，避免返回时丢失所在行。 */
+.records .table-wrap { min-height: 0; }
+.records .table-wrap :is(th,td) { padding: 10px 11px; }
+.records .table-wrap input { vertical-align: middle; }
+.records .filters { flex-wrap: wrap; }
+.records .search { min-width: 130px; flex: 1; max-width: 330px; }
+.records .search input { width: 100%; }
+.history-remove { padding: 5px; border-color: transparent; background: transparent; }
+.history-confirm { font-size: 14px; margin-top: 0; }
+.review-back { position: sticky; top: 0; z-index: 1; background: rgb(var(--side)); margin-bottom: 10px; }
+/* 保留警告和出站目标，只有能力枚举等解释性信息需要展开。 */
+.preflight-strip { margin-top: 12px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--card); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.preflight-strip > div, .preflight-strip strong, .destinations {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center;
+}
+.preflight-strip > div { padding: 8px 14px; }
+.preflight-strip strong { gap: 6px; min-width: 102px; }
+.preflight-strip svg { width: 16px; height: 16px; color: var(--blue); }
+.destinations { color: var(--muted); }
+.check-line { border-top: 1px solid var(--line); }
+.preflight-strip summary, .preferences summary { color: var(--blue); }
+.preflight-strip details[open] { flex-basis: 100%; }
+.preferences textarea { width: 100%; margin: 4px 0 8px; }
+.preferences .preference-actions { margin-bottom: 0; }
+@media (max-width: 960px) {
+  .records .table-wrap :is(th,td) { padding: 8px; }
+  .records .table-wrap td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; min-width: 92px; }
+}

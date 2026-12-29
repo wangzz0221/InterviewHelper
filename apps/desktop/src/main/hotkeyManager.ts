@@ -1,5 +1,5 @@
 /** 按键、按钮和托盘均分派窗口动作；单项失败不能阻止紧停键注册。 */
-import type {CaptureAction, Binding, WindowAction} from '../bridge';
+import {CAPTURE_SHORTCUTS, type CaptureShortcut, type Binding, type WindowAction} from '../bridge';
 
 const defaults: Array<Omit<Binding, 'registered'>> = [
   {action: 'visibility', label: '隐藏 / 显示', accelerator: 'CommandOrControl+Shift+H'},
@@ -44,14 +44,12 @@ export class HotkeyManager {
   private sessionKeys: string[] = [];
 
   /** 会话键与常驻键分开释放，注册冲突绝不影响紧停。 */
-  setSession(dispatch?: (action: CaptureAction) => void): string[] {
+  setSession(dispatch?: (action: CaptureShortcut) => void): string[] {
     for (const key of this.sessionKeys) this.keys.unregister(key);
     this.sessionKeys = [];
     const failed: string[] = [];
     if (!dispatch) return failed;
-    for (const [suffix, action] of [
-      ['F', 'full'], ['A', 'region'], ['M', 'multi'], ['Enter', 'send'], ['Backspace', 'undo'],
-    ] as const) {
+    for (const [suffix, action] of CAPTURE_SHORTCUTS) {
       const key = 'Control+Shift+' + suffix;
       let last = -Infinity;
       try {

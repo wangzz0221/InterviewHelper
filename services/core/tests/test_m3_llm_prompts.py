@@ -234,7 +234,7 @@ def test_llm03_no_fallback(
     send(client, "Question.Ask", sid, {"text": "请求失败"})
     result = answer(client, sid)
     assert result["status"] == "failed" and reason in result["errorMessage"]
-    assert len(requests) == 1 and requests[0]["model"] == "qwen-plus"
+    assert len(requests) == 1 and requests[0]["model"] == "qwen-flash"
     assert "test-generation-only" not in str(result)
     core = client.app.state.core
     assert not core.library.index.job
@@ -249,8 +249,10 @@ def test_llm03_credentials_probe(client: TestClient, tmp_path: Path) -> None:
     )
     assert initial["model"] == "deepseek-chat"
     requests = install(
-        client, preset="custom", baseUrl="https://unit.invalid/v1", model="demo"
+        client, preset="custom", baseUrl="https://unit.invalid/v1", model="demo",
+        customName="SiliconFlow",
     )
+    assert client.get(LLM).json()["customName"] == "SiliconFlow"
     assert (
         client.post(LLM + "/probe").json()["ok"]
         and requests[0]["max_tokens"] == 16
@@ -266,6 +268,13 @@ def test_llm03_credentials_probe(client: TestClient, tmp_path: Path) -> None:
     ]
     for body in bad:
         response = client.put(LLM, json=body)
+        assert response.status_code == 400 and key not in response.text
+    # 同地址沿用已保存密钥时也必须校验公开字段，禁止借名称绕过脱敏。
+    for name in ("a" * 41, "a\n", "a\u200b", "  ", key, "前缀" + key):
+        response = client.put(LLM, json={
+            "preset": "custom", "baseUrl": "https://unit.invalid/v1",
+            "model": "demo", "customName": name,
+        })
         assert response.status_code == 400 and key not in response.text
     assert (
         client.get(LLM).json()["model"] == "demo"
@@ -424,7 +433,9 @@ def test_authorized_analysis(client: TestClient) -> None:
         json={"rawJd": "熟悉 Redis", "documentVersionIds": [doc["versionId"]]},
     ).json()
     path = PACKAGES + "/" + item["packageId"] + "/analyze"
-    assert client.post(path, json={"useLlm": True}).status_code == 200
+    analyze = {"useLlm": True, "includeSource": True}
+    missing = client.post(path, json=analyze).json()
+    assert missing["analysisSource"] == "failed" and "配置回答模型" in missing["analysisError"]
     body = json.dumps(
         {
             "items": [
@@ -440,7 +451,8 @@ def test_authorized_analysis(client: TestClient) -> None:
         client, lambda _: httpx.Response(200, stream=Chunks(frame(body), DONE))
     )
     assert client.post(path).status_code == 200 and not requests
-    result = client.post(path, json={"useLlm": True}).json()
+    result = client.post(path, json=analyze).json()
+    assert result["analysisSource"] == "ai"
     assert (
         len(requests) == 1
         and "Redis 缓存项目" in requests[0]["messages"][1]["content"]

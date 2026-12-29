@@ -31,7 +31,7 @@
   border: 1px solid var(--av-rule);
   border-radius: .4em;
   padding: .15em .65em;
-  cursor: pointer;
+  cursor: default;
   overflow-wrap: anywhere;
 }
 

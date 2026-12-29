@@ -4,6 +4,7 @@ import {
   createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode,
 } from 'react';
 import {BAR_HEIGHT, type WindowState} from '../bridge';
+import {StealthTooltip} from './StealthTooltip';
 
 type Theme = 'dark'|'light';
 interface Appearance {
@@ -45,7 +46,10 @@ export function AppearanceRoot({font, children}: {font: number; children: ReactN
   }, [value]);
   const style: CSSProperties & {'--bg-alpha': number} = {'--bg-alpha': value.alpha / 100};
   return <AppearanceContext.Provider value={{value, change}}>
-    <div className={'app font-' + font} data-theme={value.theme} style={style}>{children}</div>
+    <div className={'app font-' + font} data-theme={value.theme} style={style}>
+      {children}
+      <StealthTooltip/>
+    </div>
   </AppearanceContext.Provider>;
 }
 
@@ -59,7 +63,7 @@ export function AppearanceControls() {
         <button key={theme} aria-pressed={value.theme === theme}
             onClick={() => change({...value, theme})}>{theme === 'dark' ? '黑' : '白'}</button>)}
     </div>
-    <label title="背景不透明度，百分比越高背景越实">
+    <label data-tip="背景不透明度，百分比越高背景越实">
       <span>透明度</span>
       <input type="range" min="25" max="100" step="1" aria-label="透明度" value={value.alpha}
           onChange={event => change({...value, alpha: event.target.valueAsNumber})}/>
@@ -84,7 +88,7 @@ export function WindowBar({state, children}: {state: WindowState; children: Reac
 
 export function PassThroughControl({enabled}: {enabled: boolean}) {
   return <button className="pass-toggle" aria-pressed={enabled} aria-label="鼠标穿透"
-      title={enabled ? '工具条可点 · 正文穿透中，点击关闭（Ctrl+Shift+I）' : '开启正文穿透（Ctrl+Shift+I）'}
+      data-tip={enabled ? '工具条可点 · 正文穿透中，点击关闭（Ctrl+Shift+I）' : '开启正文穿透（Ctrl+Shift+I）'}
       onClick={() => void window.shida.control('passThrough')}>
     <MousePointer2/>穿透{enabled ? '开' : '关'}
   </button>;

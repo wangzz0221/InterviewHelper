@@ -63,7 +63,6 @@ def finish(
     task: m.TaskInfo,
     status: m.TerminalStatus,
     error_message: str | None = None,
-    stem: str = "",
 ) -> m.TaskInfo:
     """仅运行中可转终态；旧引用即使迟到也不能重复发布终包。"""
     live.flush(task.task_id)
@@ -78,7 +77,7 @@ def finish(
         "UPDATE answer_versions SET status=?, error_message=? WHERE answer_version_id=?",
         (status, error_message, task.answer_version_id),
     )
-    coding.finalize(db, task.task_id, stem)
+    coding.finalize(db, task.task_id)
     result = lookup(db, session_id, task.task_id)
     append_event(db, epoch, session_id, "Answer.Finished", result.wire())
     return result
@@ -150,6 +149,7 @@ def submit(
     version_id = uuid4().hex
     replaced = []
     content_format = payload.content_format
+    inherited = None
     if isinstance(command, m.AskCommand):
         if source != "auto":
             replaced = supersede_auto(live, db, epoch, sid)
@@ -177,13 +177,18 @@ def submit(
         if not previous:
             raise m.CommandError(m.ErrorCode.NOT_FOUND, "问题不存在", 404)
         if previous["source_kind"] == "visual":
-            if isinstance(command, m.RetryCommand) and not previous["extracted_stem"]:
-                raise m.CommandError(m.ErrorCode.CONFLICT, coding.RECAPTURE)
             visual = True
         revision = previous["question_revision"]
         if command.expected_version not in (None, revision):
             raise m.CommandError(m.ErrorCode.CONFLICT, "题目已修订，请刷新快照")
         replaced = stop_running(live, db, epoch, sid, qid)
+        if isinstance(command, m.RetryCommand) and previous["kind"] == "coding":
+            # 先封存可能仍在内存里的最后几片。拒绝时外层事务连同封存操作一起回滚。
+            if visual and not (
+                previous["extracted_stem"].strip() or coding.previous_answer(live, sid, qid)
+            ):
+                raise m.CommandError(m.ErrorCode.CONFLICT, coding.RECAPTURE)
+            inherited = previous
         # 编辑和重答是用户主动操作，不能让下一条自动句中断它们。
         db.execute(
             "UPDATE questions SET trigger_source='manual' WHERE question_id=?",
@@ -248,16 +253,20 @@ def submit(
     stem = ""
     if payload.parent_question_id:
         parent = db.execute(
-            "SELECT * FROM task_details WHERE question_id=? ORDER BY question_revision DESC LIMIT 1",
-            (payload.parent_question_id,),
+            "SELECT * FROM task_details WHERE session_id=? AND question_id=? "
+            "ORDER BY question_revision DESC,attempt DESC LIMIT 1",
+            (sid, payload.parent_question_id),
         ).fetchone()
         if parent and parent["kind"] == "coding":
+            inherited = parent
             db.execute("UPDATE questions SET kind='coding' WHERE question_id=?", (qid,))
         if parent and parent["source_kind"] == "visual":
-            if not parent["extracted_stem"]:
+            stem = parent["extracted_stem"].strip() or coding.summary(
+                coding.previous_answer(live, sid, payload.parent_question_id)
+            )
+            if not stem:
                 raise m.CommandError(m.ErrorCode.CONFLICT, coding.RECAPTURE)
             visual = True
-            stem = parent["extracted_stem"]
     if visual:
         db.execute("UPDATE questions SET source_kind='visual',kind='coding' WHERE question_id=?", (qid,))
         if isinstance(command, m.EditCommand):
@@ -297,9 +306,13 @@ def submit(
         if isinstance(command, m.RetryCommand):
             override = command.payload.code_language or ""
         target, reason = coding.resolve(
-            row["extracted_stem"] or row["text"], override,
+            row["text"], override,
             payload.one_shot_instruction or "", package.code_language if package else "",
         )
+        if inherited and inherited["code_language"] and (
+            inherited["language_source"] == "problem" or reason in ("package", "default")
+        ):
+            target, reason = inherited["code_language"], inherited["language_source"]
         db.execute(
             "UPDATE answer_versions SET code_language=?,language_source=? WHERE answer_version_id=?",
             (target, reason, aid),
@@ -330,7 +343,6 @@ def accept_frame(
     delta: str | None,
     status: m.TerminalStatus = m.TerminalStatus.COMPLETED,
     error: str | None = None,
-    stem: str = "",
 ) -> bool:
     """普通帧只比对内存坐标；终态与最后一段原文共同提交。"""
     if not live.matches(session_id, binding):
@@ -339,7 +351,7 @@ def accept_frame(
         live.append(binding.task_id, delta)
     else:
         with live.store.transaction() as db:
-            finish(live, db, epoch, session_id, binding, status, error, stem)
+            finish(live, db, epoch, session_id, binding, status, error)
         live.discard(binding.task_id)
     return True
 

@@ -1,7 +1,8 @@
 /** 两路时间线按来源隔离。演示片段只存在于本地视图，不写入真实会话字幕。 */
 import type {TrackSource, TrackState, TranscriptSegment} from '@shida/contracts';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {segmentKey} from './stream';
+import type {useQuestionActions} from './useQuestionActions';
 
 const statuses = {
   idle: '已关闭', starting: '启动中', running: '采集中', reconnecting: '重连中',
@@ -28,29 +29,22 @@ export function timestamp(ms: number): string {
   return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-interface Props {
-  source: TrackSource;
-  track?: TrackState;
-  segments: TranscriptSegment[];
-  demoAllowed?: boolean;
-  disabled?: boolean;
-  translations?: Record<string, string>;
-  ask?: (text: string, segmentIds?: string[]) => Promise<boolean>;
-}
-
-export function TranscriptPanel({source, track, segments, demoAllowed, disabled, ask, translations}: Props) {
-  const system = source === 'system';
-  const title = system ? '面试官（系统声）' : '本人转写（麦克风）';
-  const [selected, setSelected] = useState<string[]>([]);
-  const [demo, setDemo] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const showingDemo = demoAllowed && demo;
-  const lines: Line[] = showingDemo ? examples : segments.filter(item => item.source === source)
+function transcriptLines(segments: TranscriptSegment[], source: TrackSource): Line[] {
+  return segments.filter(item => item.source === source)
       .map(item => ({id: segmentKey(item), segmentId: item.segmentId,
         startMs: item.startMs, final: item.isFinal, text: item.text}));
-  const chosen = lines.filter(line => line.final && selected.includes(line.id));
-  const last = lines.at(-1);
+}
+
+/** 由工作台持有唯一选区，只记稳定键，让两处追问始终使用按时间排序的最新修订。 */
+export function useTranscriptSelection(segments: TranscriptSegment[], demoAllowed: boolean,
+    ask: ReturnType<typeof useQuestionActions>['ask']) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [demo, setDemo] = useState(false);
+  const showingDemo = demoAllowed && demo;
+  const lines = useMemo(() => showingDemo ? examples : transcriptLines(segments, 'system'),
+      [showingDemo, segments]);
+  const chosen = useMemo(() => lines.filter(line => line.final && selected.includes(line.id)),
+      [lines, selected]);
 
   useEffect(() => {
     // 进入真实采集后作废演示选区，停止或重连也不把旧示例混回真实列表。
@@ -60,27 +54,62 @@ export function TranscriptPanel({source, track, segments, demoAllowed, disabled,
     }
   }, [demoAllowed, demo]);
 
-  useEffect(() => {
-    if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [last?.id, last?.text]);
-
   function toggle(id: string) {
     setSelected(previous => previous.includes(id) ?
         previous.filter(item => item !== id) : [...previous, id]);
   }
 
-  async function generate() {
-    // 始终按时间线使用最新修订文本，一次只发送一个命令，失败保留选择。
-    // 界面选区以轨道代次定位，业务关联则必须使用服务端分配的真实定稿 ID。
+  async function generate(parentQuestionId?: string, draft = ''): Promise<boolean> {
+    // 演示片段只提供文本，业务关联必须使用服务端分配的真实定稿 ID。
     const ids = chosen.flatMap(line => line.segmentId ? [line.segmentId] : []);
-    if (ask && await ask(chosen.map(line => line.text).join('\n'), ids)) setSelected([]);
+    const text = [...chosen.map(line => line.text), draft.trim()].filter(Boolean).join('\n');
+    if (!await ask(text, ids, parentQuestionId)) return false;
+    setSelected([]);
+    return true;
   }
+
+  return {lines, chosen, toggle, generate, clear: () => setSelected([]),
+    showingDemo, canDemo: demoAllowed && !demo, startDemo: () => setDemo(true)};
+}
+
+export type TranscriptSelection = ReturnType<typeof useTranscriptSelection>;
+
+interface Props {
+  track?: TrackState;
+  lines: Line[];
+  selection?: TranscriptSelection;
+  currentQuestionId?: string;
+  disabled?: boolean;
+  translations?: Record<string, string>;
+}
+
+/** 本人转写只读，不提供选区或生成入口。 */
+export function MicTranscript({track, segments}: {track?: TrackState; segments: TranscriptSegment[]}) {
+  const lines = useMemo(() => transcriptLines(segments, 'mic'), [segments]);
+  return <TranscriptPanel track={track} lines={lines}/>;
+}
+
+export function TranscriptPanel({track, lines, selection, currentQuestionId, disabled, translations}: Props) {
+  const system = Boolean(selection);
+  const title = system ? '面试官（系统声）' : '本人转写（麦克风）';
+  const chosen = selection?.chosen ?? [];
+  const list = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const last = lines.at(-1);
+  useEffect(() => {
+    if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [last?.id, last?.text]);
 
   return <section className="transcript" aria-label={title}>
     <div className="row">
       <h2>{title}</h2>
-      {system && <button className="primary" disabled={disabled || !chosen.length}
-          onClick={() => void generate()}>生成问答（{chosen.length}）</button>}
+      {selection && <div className="row transcript-actions">
+        {currentQuestionId && <button className="primary" disabled={disabled || !chosen.length}
+            onClick={() => void selection.generate(currentQuestionId)}>追问本题（{chosen.length}）</button>}
+        <button className={currentQuestionId ? '' : 'primary'} disabled={disabled || !chosen.length}
+            onClick={() => void selection.generate()}>
+          {currentQuestionId ? '新题问答' : '生成问答'}（{chosen.length}）</button>
+      </div>}
     </div>
     <div className="track-status">
       <span className={track?.status === 'running' ? 'success' : ''}>{statuses[track?.status ?? 'idle']}</span>
@@ -91,25 +120,25 @@ export function TranscriptPanel({source, track, segments, demoAllowed, disabled,
     {track?.gapReason && <small className="warning">{track.gapReason}</small>}
     {track?.errorMessage && track.errorMessage !== track.gapReason &&
       <small className="danger">{track.errorMessage}</small>}
-    {demoAllowed && !demo && <div className="demo">
+    {selection?.canDemo && <div className="demo">
       <small>未开启语音识别（可在设置页配置豆包 API Key）</small>
-      <button onClick={() => setDemo(true)}>添加模拟分段</button>
+      <button onClick={selection.startDemo}>添加模拟分段</button>
     </div>}
-    {showingDemo && <small className="warning">模拟分段 · 未采集音频</small>}
-    {system && <div className="row selection">
+    {selection?.showingDemo && <small className="warning">模拟分段 · 未采集音频</small>}
+    {selection && <div className="row selection">
       <small>点击最终片段可多选</small>
       <button className="link" disabled={disabled || !chosen.length}
-          onClick={() => setSelected([])}>清空选择</button>
+          onClick={selection.clear}>清空选择</button>
     </div>}
     <div className="bubbles scroll" ref={list} onScroll={event => {
       const {scrollHeight, scrollTop, clientHeight} = event.currentTarget;
       follow.current = scrollHeight - scrollTop - clientHeight < 32;
     }}>
       {lines.map(line => {
-        const active = selected.includes(line.id);
+        const active = chosen.includes(line);
         return <button key={line.id} className={active ? 'bubble sel' : 'bubble'}
             aria-pressed={system ? active : undefined} data-final={line.final}
-            disabled={!system || !line.final || disabled} onClick={() => toggle(line.id)}>
+            disabled={!system || !line.final || disabled} onClick={() => selection?.toggle(line.id)}>
           <span className="row"><time>{timestamp(line.startMs)}</time>
             <span className="badge">{line.final ? '最终' : '临时'}</span></span>
           <span>{line.text}</span>

@@ -3,6 +3,7 @@ import type {
   AsrProviderStatus, AudioDevice, CommandEnvelope, CommandReceipt, CommandType, EventEnvelope, RuntimeInfo,
   SessionInfo, Snapshot, Citation, DocKind, DocumentChunk, DocumentSummary, EmbeddingProviderStatus,
   InterviewPackage, LegacyDeltaEvent, LlmPreset, LlmProviderStatus, ModelDownloadStatus, PromptLayers,
+  ReadingView, StructureJob,
 } from '@shida/contracts';
 
 export type Layout = 'normal'|'workbench'|'compact'|'collapsed';
@@ -11,6 +12,12 @@ export const BAR_HEIGHT = {normal: 42, workbench: 92, compact: 118, collapsed: 5
 export type WindowAction = Layout|'show'|'hide'|'visibility'|'passThrough'|
     'restoreClick'|'emergency'|'collapse'|'minimize'|'maximize';
 export type CaptureAction = 'full'|'region'|'multi'|'send'|'undo'|'cancel'|'replace'|'release';
+/** 设置页和主进程共用同一份会话快捷键，避免用户看到的组合与实际注册不一致。 */
+export const CAPTURE_SHORTCUTS = [
+  ['F', 'full', '全屏截图'], ['A', 'region', '框选截图'], ['M', 'multi', '连续截图'],
+  ['Enter', 'send', '发送截图'], ['Backspace', 'undo', '撤回末张'],
+] as const;
+export type CaptureShortcut = typeof CAPTURE_SHORTCUTS[number][1];
 export interface CaptureDisplay {
   id: number;
   label: string;
@@ -20,7 +27,9 @@ export interface CaptureDisplay {
   scaleFactor: number;
 }
 export interface CaptureState {
-  phase: 'idle'|'capturing'|'sending'|'grant'|'held'|'collecting';
+  /** 仅含本场最近一批的计时与编码字符数，不跨 IPC 暴露任务或图片。 */
+  timing?: {grabMs: number; submitMs: number; base64Size: number; firstMs?: number};
+  phase: 'idle'|'capturing'|'sending'|'held'|'collecting';
   targetDisplayId: number;
   displayNeedsConfirm: boolean;
   mode: 'single'|'multi';
@@ -72,6 +81,7 @@ export type BusinessType = Exclude<CommandType, 'Session.EmergencyStop'>;
 /** 只接收用户新输入的密钥；本机目录不能作为渲染器输入。 */
 export interface LlmInput {
   preset: LlmPreset;
+  customName?: string;
   baseUrl: string;
   model: string;
   translationModel?: string;
@@ -80,7 +90,7 @@ export interface LlmInput {
 export type EmbeddingInput = {mode: 'local'} | {
   mode: 'cloud'; baseUrl: string; model: string; dimension?: number; apiKey?: string;
 };
-export interface ImportMeta {docKind: DocKind; title?: string; cloudConsent?: boolean; bindPackageId?: string}
+export interface ImportMeta {docKind: DocKind|'auto'; title?: string; cloudConsent?: boolean; bindPackageId?: string}
 export interface IndexPreview {
   previewId: string;
   mode: 'local'|'cloud';
@@ -93,17 +103,19 @@ export interface IndexPreview {
   warning: string;
 }
 export type PackageDraft = Omit<InterviewPackage, 'packageId'|'revision'|'versionId'|'updatedAt'>;
-export type DocumentDetail = DocumentSummary & {chunks: DocumentChunk[]};
+export type DocumentDetail = DocumentSummary & {chunks: DocumentChunk[]; reading?: ReadingView};
 
 /** 单参数白名单便于主进程和预加载器共享类型，杜绝通用 URL、路径或 IPC 调用。 */
 export interface ManagementApi {
+  deleteSessions(sessionIds: string[]): Promise<{deleted: number}>;
   probeAsr(): Promise<{ok: boolean; message: string}>;
   modelDownloadStatus(): Promise<ModelDownloadStatus>;
   startModelDownload(): Promise<ModelDownloadStatus>;
   cancelModelDownload(): Promise<ModelDownloadStatus>;
   openBgeModelPage(): Promise<void>;
   llmStatus(): Promise<LlmProviderStatus>;
-  saveLlmConfig(input: LlmInput): Promise<LlmProviderStatus>;
+  saveLlmConfig(input: LlmInput & {visionModel?: string}): Promise<LlmProviderStatus>;
+  listLlmModels(connection?: {baseUrl: string; apiKey: string}): Promise<string[]>;
   clearLlmConfig(): Promise<LlmProviderStatus>;
   probeLlm(): Promise<{ok: boolean; message: string}>;
   embeddingStatus(): Promise<EmbeddingProviderStatus>;
@@ -114,6 +126,10 @@ export interface ManagementApi {
   importTextDocument(input: ImportMeta & {text: string}): Promise<DocumentSummary>;
   pickAndImportDocument(input: ImportMeta): Promise<DocumentSummary|null>;
   getDocumentDetail(id: string): Promise<DocumentDetail>;
+  organizeDocument(input: {documentId: string; commandId: string; versionId: string; revision: number;
+    useAi: boolean; model?: string; baseUrl?: string}): Promise<StructureJob>;
+  structureAction(input: {documentId: string; jobId: string;
+    action: 'status'|'apply'|'cancel'}): Promise<StructureJob>;
   setDocumentConsent(input: {documentId: string; cloudConsent: boolean}): Promise<DocumentSummary>;
   revokeDocument(id: string): Promise<DocumentSummary>;
   deleteDocument(id: string): Promise<{deleted: boolean}>;
@@ -127,14 +143,17 @@ export interface ManagementApi {
   updatePackage(input: InterviewPackage): Promise<InterviewPackage>;
   duplicatePackage(id: string): Promise<InterviewPackage>;
   deletePackage(id: string): Promise<{deleted: boolean}>;
-  analyzePackage(input: {packageId: string; useLlm?: boolean}): Promise<InterviewPackage>;
+  analyzePackage(input: {packageId: string; useLlm?: boolean}):
+    Promise<(InterviewPackage & {analysisSource: 'local'|'ai'}) |
+        {analysisSource: 'failed'; analysisError: string}>;
   getPrompts(): Promise<PromptLayers>;
   savePrompts(input: PromptLayers): Promise<PromptLayers>;
   previewPrompts(input: {layers: PromptLayers; packageId?: string; oneShotInstruction?: string}):
       Promise<Record<string, string>>;
 }
 export interface DesktopApi extends ManagementApi {
-  visionStatus(): Promise<LlmProviderStatus>;
+  copyText(text: string): Promise<void>;
+  visionStatus(): Promise<LlmProviderStatus & {sharedKey?: boolean}>;
   saveVisionConfig(input: LlmInput): Promise<LlmProviderStatus>;
   clearVisionConfig(): Promise<LlmProviderStatus>;
   probeVision(): Promise<import('@shida/contracts').VisionProbe>;

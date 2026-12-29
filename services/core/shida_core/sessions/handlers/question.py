@@ -17,6 +17,9 @@ def handle(
             ctx.live, db, epoch, sid, current, m.TerminalStatus.CANCELLED
         )
         return result, PostCommit(cancel_tasks=[current.task_id])
+    if ctx.ending:
+        # 候选确认同样调用此入口。拒绝时外层事务会回滚候选状态和事件游标。
+        raise m.CommandError(m.ErrorCode.SESSION_NOT_ACTIVE, "会话正在结束")
     task, stops = scheduler.submit(
         ctx.live, db, epoch, cmd, source=source, kind=kind,
         package=ctx.packages.frozen(ctx.store.info(sid).package_version_id),

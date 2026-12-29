@@ -32,8 +32,11 @@ class ProviderRegistry:
         self._models = {
             Capability.CHAT: OpenAiCompatibleStreamAdapter(),
             Capability.VISION: OpenAiCompatibleStreamAdapter(
-                LlmConfig(preset="qwen", model="qwen2.5-vl-72b-instruct"),
+                LlmConfig().for_vision(),
                 timeouts=Timeouts(first=20, idle=20, total=90),
+                # 连续看题时往往相隔十几秒，保留可用连接以减少再次握手。
+                # 只延长视觉槽的空闲期，不发送保活请求，也不重试已发出的图片。
+                keepalive_expiry=45.0,
             ),
         }
         self._translation = asyncio.Semaphore(1)
@@ -46,26 +49,25 @@ class ProviderRegistry:
         """每次使用当前索引适配器，不缓存旧代凭据。"""
         return self.index.adapter
 
-    def configure(self, capability: Capability, config: LlmConfig) -> None:
-        """仅允许配置回答和视觉；千问视觉独立于文字预设。"""
+    async def configure(self, capability: Capability, config: LlmConfig) -> None:
+        """校验成功后原子切换槽位，再释放旧连接，不改变场次授权。"""
         if capability not in self._models:
             raise ValueError("该能力不接受独立模型配置")
-        if capability == Capability.VISION:
-            self.install_vision(self.vision_candidate(config))
-        else:
-            self._models[capability] = self._models[capability].configured(config)
+        prior = self._models[capability]
+        self._models[capability] = (
+            self.vision_candidate(config) if capability == Capability.VISION
+            else prior.configured(config)
+        )
+        await prior.aclose()
 
     def vision_candidate(self, config: LlmConfig) -> OpenAiCompatibleStreamAdapter:
-        """先校验候选配置，撤销旧授权成功后再替换。"""
-        if "preset" not in config.model_fields_set:
-            config = config.model_copy(update={"preset": "qwen"})
-        if config.preset == "qwen" and not config.model:
-            config = config.model_copy(update={"model": "qwen2.5-vl-72b-instruct"})
-        return self.model(Capability.VISION).configured(config)
+        """按视觉槽默认模型校验候选配置，失败时保留原配置。"""
+        return self.model(Capability.VISION).configured(config.for_vision())
 
-    def install_vision(self, candidate: OpenAiCompatibleStreamAdapter) -> None:
-        """仅替换视觉槽，不改变翻译派生端点。"""
-        self._models[Capability.VISION] = candidate
+    async def aclose(self) -> None:
+        """翻译由回答槽统一释放，避免重复关闭。"""
+        for adapter in self._models.values():
+            await adapter.aclose()
 
     def model(self, capability: Capability) -> OpenAiCompatibleStreamAdapter:
         """翻译捕获当前端点和密钥快照，但不继承回答的时钟。"""

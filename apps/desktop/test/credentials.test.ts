@@ -129,6 +129,60 @@ it('三槽独立密封与换址校验，真实 Core 重启后恢复，落盘失�
   }
 }, 60000);
 
+it('共用密钥只密封一次，重启恢复，落盘失败回滚，切换为独立后清除问答不影响视觉', async () => {
+  const {cipher} = fixture();
+  const vault = new CredentialVault(dir, cipher);
+  const core = new CoreSupervisor(() => {}, vault);
+  const root = resolve('../../services/core');
+  const input = {preset: 'custom' as const, baseUrl: 'https://chat.invalid/v1',
+    model: 'chat', translationModel: 'translate', visionModel: 'see'};
+  const protect = vi.fn((update: () => ReturnType<typeof core.llm.status>) => update());
+  try {
+    await core.start(root, dir);
+    const chat = await core.llm.saveGeneration(core.vision, {...input, baseUrl: input.baseUrl + '/',
+      apiKey: secret}, protect);
+    expect(chat.translationModel).toBe('translate');
+    expect(protect).toHaveBeenCalledTimes(1);
+    const visual = await core.vision.status();
+    expect(visual).toMatchObject({model: 'see', maskedKey: chat.maskedKey, configured: true});
+    expect(visual.translationModel).toBeUndefined();
+    const marker = await vault.file('vision').decrypt();
+    expect(marker).toEqual({slot: 'vision', sharedKey: true,
+      config: {preset: 'custom', baseUrl: input.baseUrl, model: 'see'}});
+    await core.close();
+    await core.start(root, dir);
+    expect(core.vision.sharedKey).toBe(true);
+    expect(await core.vision.status()).toEqual(visual);
+    await expect(core.llm.saveGeneration(core.vision, {...input, baseUrl: 'https://other.invalid'}, protect))
+        .rejects.toThrow('MODEL_KEY_REQUIRED');
+    await expect(core.vision.save(input)).rejects.toThrow('MODEL_KEY_REQUIRED');
+    vi.spyOn(vault.file('vision'), 'write').mockRejectedValueOnce(new Error('synthetic failure'));
+    await expect(core.llm.saveGeneration(core.vision, {...input, apiKey: 'synthetic-rotation-9876',
+      model: 'changed', visionModel: 'changed-vision'}, protect)).rejects.toThrow('synthetic failure');
+    expect(await core.llm.status()).toEqual(chat);
+    expect(await core.vision.status()).toEqual(visual);
+    expect(await vault.file('vision').decrypt()).toEqual(marker);
+    expect(await vault.file('llm').decrypt()).toMatchObject({config: {model: 'chat', apiKey: secret}});
+    await core.llm.saveGeneration(core.vision, {...input, visionModel: ''}, protect);
+    expect(core.visionReady()).toBe(false);
+    expect((await core.llm.status()).configured).toBe(true);
+    await core.llm.saveGeneration(core.vision, input, protect);
+    await core.llm.saveGeneration(core.vision, undefined, protect);
+    expect(core.visionReady()).toBe(false);
+    expect(await vault.file('vision').decrypt()).toBeUndefined();
+    expect(await vault.file('llm').decrypt()).toBeUndefined();
+    await core.llm.saveGeneration(core.vision, {...input, apiKey: secret}, protect);
+    const other = await core.vision.save({...input, model: 'independent', apiKey: 'standalone-5678'});
+    expect(core.vision.sharedKey).toBe(false);
+    protect.mockClear();
+    await core.llm.saveGeneration(core.vision, undefined, protect);
+    expect(await core.vision.status()).toEqual(other);
+    expect(protect).not.toHaveBeenCalled();
+  } finally {
+    await core.close();
+  }
+}, 45000);
+
 it('HARD-10 三份旧密文原样加载，视觉槽独立密封、拒绝串槽和掩码回写', async () => {
   const {cipher} = fixture();
   const vault = new CredentialVault(dir, cipher);
@@ -150,8 +204,15 @@ it('HARD-10 三份旧密文原样加载，视觉槽独立密封、拒绝串槽�
   }
   try {
     await core.start(root, dir);
-    const vision = {...model, baseUrl: 'https://vision.invalid/v1'};
+    expect(core.visionReady()).toBe(false);
+    expect(await core.vision.status()).toMatchObject({preset: 'deepseek', model: 'deepseek-flash'});
+    const vision = {...model, baseUrl: 'https://vision.invalid/v1', customName: 'SiliconFlow'};
     const saved = await core.vision.save({...vision, apiKey: 'synthetic-vision-4444'});
+    expect(core.visionReady()).toBe(true);
+    expect(saved.customName).toBe(vision.customName);
+    for (const customName of ['a'.repeat(41), 'a\n', 'a\u200b', '  ', '前缀synthetic-vision-4444']) {
+      await expect(core.vision.save({...vision, customName})).rejects.toThrow('MODEL_INVALID');
+    }
     expect(saved.maskedKey).toBe('••••••••4444');
     await expect(core.vision.save({...vision, apiKey: saved.maskedKey})).rejects.toThrow('MODEL_INVALID');
     await expect(core.vision.save(model)).rejects.toThrow('MODEL_KEY_REQUIRED');
@@ -159,10 +220,14 @@ it('HARD-10 三份旧密文原样加载，视觉槽独立密封、拒绝串槽�
     await core.start(root, dir);
     const states = await Promise.all([core.asr.status(), core.llm.status(),
       core.embedding.status(), core.vision.status()]);
+    expect(core.visionReady()).toBe(true);
+    expect(states[3].customName).toBe(vision.customName);
     expect(states.map(s => s.maskedKey)).toEqual(['••••••••1111', '••••••••2222',
       '••••••••3333', '••••••••4444']);
     for (const [path, bytes] of originals) expect(await readFile(path)).toEqual(bytes);
     const file = join(dir, 'vision.bin');
+    expect((await readFile(file)).includes(vision.customName)).toBe(false);
+    expect(cipher.decryptString(await readFile(file))).toContain(vision.customName);
     expect((await readFile(file)).includes('synthetic-vision')).toBe(false);
     await writeFile(file, await readFile(join(dir, 'llm.bin')));
     await core.vision.restore();

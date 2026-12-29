@@ -2,7 +2,7 @@
 import {open} from 'node:fs/promises';
 import {basename, extname} from 'node:path';
 import type {ImportMeta, ManagementApi} from '../bridge';
-import {CredentialError, publicEmbedding} from './credentialVault';
+import {CredentialError, publicEmbedding, validSecret} from './credentialVault';
 
 type Request = <T>(path: string, body?: object, method?: string) => Promise<T>;
 type Resources = Omit<ManagementApi, 'openBgeModelPage'|'llmStatus'|'saveLlmConfig'|'clearLlmConfig'|
@@ -53,6 +53,10 @@ export async function importSelected(request: Request, path: string, meta: Impor
 /** 知识库、面试包与提示词共享鉴权和错误屏障，不对外开放通用 HTTP 代理。 */
 export function resources(request: Request): Resources {
   return {
+    deleteSessions: async ids => {
+      if (!Array.isArray(ids) || !ids.length || !ids.every(validId)) throw new Error('会话标识无效');
+      return request<{deleted: number}>('/history/delete', {sessionIds: [...new Set(ids)]});
+    },
     probeAsr: async () => {
       const {ok, message} = await request<{ok: boolean; message: string}>('/providers/asr/probe', {});
       return {ok, message};
@@ -60,6 +64,19 @@ export function resources(request: Request): Resources {
     modelDownloadStatus: () => request('/providers/embedding/download'),
     startModelDownload: () => request('/providers/embedding/download', {}),
     cancelModelDownload: () => request('/providers/embedding/download/cancel', {}),
+    listLlmModels: connection => {
+      if (connection === undefined) return request('/providers/llm/models', {});
+      // 新接口只接受本次填写的密钥。不存在从问答槽取出旧密钥再转发的路径。
+      const {baseUrl, apiKey} = connection;
+      if (typeof baseUrl !== 'string' || typeof apiKey !== 'string' || !validSecret(apiKey)) {
+        throw new CredentialError('MODEL_INVALID');
+      }
+      const url = new URL(baseUrl);
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+        throw new CredentialError('MODEL_INVALID');
+      }
+      return request('/providers/llm/models', {baseUrl, apiKey});
+    },
     probeLlm: async () => {
       const {ok} = await request<{ok: boolean}>('/providers/llm/probe', {});
       return {ok, message: ok ? '回答服务可用' : '连接失败，请检查密钥、模型和网络'};
@@ -67,6 +84,21 @@ export function resources(request: Request): Resources {
     listDocuments: () => request(documents),
     importTextDocument: input => request(documents, {...metadata(input), text: input.text}),
     getDocumentDetail: id => request(resource(documents, id)),
+    organizeDocument: ({documentId, commandId, versionId, revision, useAi, model, baseUrl}) => {
+      if (!validId(versionId) || !validId(commandId) || typeof useAi !== 'boolean' ||
+          !Number.isSafeInteger(revision) || revision < 0 ||
+          (useAi && (typeof model !== 'string' || typeof baseUrl !== 'string'))) {
+        throw new Error('整理参数无效');
+      }
+      // 目的地只做一致性校验，实际请求由 Core 使用已配置的模型槽发起。
+      return request(resource(documents, documentId) + '/structure',
+          {commandId, versionId, revision, useAi, ...(useAi ? {model, baseUrl} : {})});
+    },
+    structureAction: ({documentId, jobId, action}) => {
+      if (!['status', 'apply', 'cancel'].includes(action)) throw new Error('无效的整理操作');
+      const path = resource(resource(documents, documentId) + '/structure', jobId);
+      return request(resource(path, action), {});
+    },
     setDocumentConsent: ({documentId, cloudConsent}) =>
       request(resource(documents, documentId) + '/consent', {cloudConsent}, 'PATCH'),
     revokeDocument: id => request(resource(documents, id) + '/revoke', {}),
@@ -75,7 +107,7 @@ export function resources(request: Request): Resources {
     rebuildIndex: ({previewId}) => request('/library/index/rebuild', {previewId}),
     cancelIndexRebuild: async () => publicEmbedding(await request('/library/index/cancel', {})),
     searchLibrary: ({query, packageId, documentVersionIds}) =>
-      request('/library/search', packageId ? {query, packageId} : {query, documentVersionIds}),
+      request('/library/search', {query, packageId, documentVersionIds}),
     listPackages: () => request(packages),
     getPackage: id => request(resource(packages, id)),
     createPackage: input => request(packages, input),
@@ -83,7 +115,7 @@ export function resources(request: Request): Resources {
     duplicatePackage: id => request(resource(packages, id) + '/duplicate', {}),
     deletePackage: id => request(resource(packages, id), undefined, 'DELETE'),
     analyzePackage: ({packageId, useLlm}) =>
-      request(resource(packages, packageId) + '/analyze', {useLlm}),
+      request(resource(packages, packageId) + '/analyze', {useLlm, includeSource: true}),
     getPrompts: () => request('/prompts'),
     savePrompts: input => request('/prompts', input, 'PUT'),
     previewPrompts: input => request('/prompts/preview', input),

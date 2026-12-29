@@ -367,6 +367,14 @@ def test_trn01_new_system_only(client: TestClient, sid: str) -> None:
     core = client.app.state.core
     events = client.portal.call(core.store.replay, sid, 0, core.epoch)
     assert [e.root.type for e in events].count("Transcript.Translated") == 1
+    send(
+        client,
+        "Transcript.Correct",
+        sid,
+        {"segmentId": segment, "expectedRevision": 1, "text": "人工更正"},
+    )
+    assert not snapshot(client, sid)["translations"]
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize(

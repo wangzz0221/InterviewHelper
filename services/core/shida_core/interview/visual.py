@@ -34,8 +34,8 @@ def accept(ctx: Context, batch: m.VisualSubmission) -> tuple[m.TaskInfo, PostCom
     info = ctx.store.info(sid)
     if ctx.ending or info.status != "active":
         raise m.CommandError(m.ErrorCode.SESSION_NOT_ACTIVE, "会话已结束")
-    if ctx.store.grant_active(sid, "vision_cloud", ctx.epoch) != batch.grant_version:
-        raise m.CommandError(m.ErrorCode.UNAUTHORIZED, "请重新确认本场视觉授权", 403)
+    if not ctx.store.vision_allowed(sid, ctx.epoch, batch.grant_version):
+        raise m.CommandError(m.ErrorCode.UNAUTHORIZED, "本场视觉授权已失效", 403)
     if not ctx.providers.model(Capability.VISION).status().configured:
         raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, "请先配置视觉模型", 400)
     total = validate_images(batch.images)

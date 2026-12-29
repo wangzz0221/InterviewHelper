@@ -2,6 +2,7 @@
 import {basename, join} from 'node:path';
 import type {EmbeddingProviderStatus, LlmProviderStatus} from '@shida/contracts';
 import type {EmbeddingInput, LlmInput} from '../bridge';
+import {modelDefaults, presets} from '../modelPresets';
 import {readFile, rename, rm, writeFile} from 'node:fs/promises';
 import type {AsrProviderStatus} from '@shida/contracts';
 import {ASR_DEFAULTS, type AsrInput} from '../bridge';
@@ -236,8 +237,8 @@ export function validateDirectory(path: string): string {
 
 /** 过滤可能附加的密钥字段，只接受符合格式的脱敏值。 */
 export function publicLlm(status: LlmProviderStatus): LlmProviderStatus {
-  const {preset, configured, baseUrl, model, translationModel} = status;
-  return {preset, configured, baseUrl, model, translationModel,
+  const {preset, configured, baseUrl, model, translationModel, customName} = status;
+  return {preset, configured, baseUrl, model, translationModel, customName,
     maskedKey: configured ? safeMask(status.maskedKey) : undefined};
 }
 
@@ -259,8 +260,11 @@ function normalize(slot: ModelSlot, input: Input, previous?: Saved, directory?: 
   }
   if (!('baseUrl' in input) || typeof input.baseUrl !== 'string' ||
       typeof input.model !== 'string' || !input.model.trim()) throw new CredentialError('MODEL_INVALID');
-  const {baseUrl, model} = input;
-  const url = new URL(baseUrl);
+  const {model} = input;
+  // Core 在公开模型地址时去掉结尾斜杠。读取旧密文也做同一处理，保持同址复用。
+  const baseUrl = slot === 'embedding' ? input.baseUrl : input.baseUrl.replace(/\/+$/, '');
+  let url: URL;
+  try { url = new URL(baseUrl); } catch { throw new CredentialError('MODEL_INVALID'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new CredentialError('MODEL_INVALID');
   }
@@ -273,7 +277,15 @@ function normalize(slot: ModelSlot, input: Input, previous?: Saved, directory?: 
     throw new CredentialError('MODEL_INVALID');
   }
   if (slot !== 'embedding' && 'preset' in input) {
-    return {preset: input.preset, baseUrl, model, translationModel: input.translationModel, apiKey};
+    const {preset, customName, translationModel} = input;
+    // 密钥可能来自旧密文，必须在确认本次实际使用的密钥之后校验展示名。
+    if (typeof preset !== 'string' || !Object.hasOwn(presets, preset) ||
+        (customName !== undefined && (typeof customName !== 'string' || !customName.trim() ||
+          Array.from(customName).length > 40 || /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(customName) ||
+          customName.includes(apiKey)))) {
+      throw new CredentialError('MODEL_INVALID');
+    }
+    return {preset, customName, baseUrl, model, translationModel, apiKey};
   }
   if (slot === 'embedding' && 'mode' in input && input.mode === 'cloud') {
     return {mode: 'cloud', baseUrl, model, dimension: input.dimension, apiKey};
@@ -284,16 +296,28 @@ function normalize(slot: ModelSlot, input: Input, previous?: Saved, directory?: 
 /** Core 先校验，再原子替换密文；落盘失败时恢复上一份，不产生明文备份。 */
 export class ModelCredentials<I extends Input, S> extends SerialSlot {
   private failed = false;
+  private linked = false;
+
+  get sharedKey(): boolean { return this.linked; }
 
   constructor(private readonly slot: ModelSlot, private readonly store: SealedFile|undefined,
-      private readonly sync: (data?: Saved) => Promise<S>, private readonly sanitize: (value: S) => S) { super(); }
+      private readonly sync: (data?: Saved) => Promise<S>, private readonly sanitize: (value: S) => S,
+      private readonly answer?: ModelCredentials<LlmInput, LlmProviderStatus>) { super(); }
 
   private async read(): Promise<Saved|undefined> {
     const data = await this.store?.decrypt();
-    if (data === undefined) return;
+    if (data === undefined) { this.linked = false; return; }
     if (!data || typeof data !== 'object' || !('slot' in data) || data.slot !== this.slot ||
         !('config' in data)) throw new CredentialError('ASR_STORAGE_FAILED');
     const saved = data.config as Saved;
+    if (!saved || typeof saved !== 'object') throw new CredentialError('ASR_STORAGE_FAILED');
+    this.linked = 'sharedKey' in data && data.sharedKey === true;
+    if (this.linked) {
+      // 只解析固定的视觉→问答引用。地址或服务商发生变化时，禁止套用新密钥。
+      if (this.slot !== 'vision' || !this.answer || this.answer.failed ||
+          !('preset' in saved) || 'apiKey' in saved) throw new CredentialError('MODEL_SYNC_FAILED');
+      return normalize('vision', saved, await this.answer.read());
+    }
     return normalize(this.slot, saved, undefined, 'localModelDir' in saved ? saved.localModelDir : undefined);
   }
 
@@ -321,34 +345,87 @@ export class ModelCredentials<I extends Input, S> extends SerialSlot {
     if (!input || typeof input !== 'object' || 'localModelDir' in input) {
       return Promise.reject(new CredentialError('MODEL_INVALID'));
     }
-    return this.commit(input, directory);
+    return this.run(() => this.commit(input, directory));
   }
 
   clear(): Promise<S> {
-    return this.commit();
+    return this.run(() => this.commit());
   }
 
-  private commit(input?: I, directory?: string): Promise<S> {
-    return this.run(async () => {
-      if (!this.store) throw new CredentialError('ASR_STORAGE_UNAVAILABLE');
-      if (input) this.store.ensureAvailable();
-      const previous = input ? await this.read() : await this.read().catch(() => undefined);
-      const empty: Saved = this.slot === 'vision' ?
-          {preset: 'qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-            model: 'qwen2.5-vl-72b-instruct', apiKey: ''} : this.slot !== 'embedding' ?
-          {preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: ''} :
-          {mode: 'local', localModelDir: ''};
-      const config = input ? normalize(this.slot, input, previous, directory) : empty;
-      const result = this.sanitize(await this.sync(config));
-      try {
-        if (input) await this.store.write({slot: this.slot, config});
-        else await this.store.remove();
-      } catch (error) {
-        await this.sync(previous ?? empty).catch(() => { this.failed = true; });
-        throw error;
-      }
-      this.failed = false;
-      return result;
-    });
+  /** 固定先锁问答、再锁视觉。未选择共享时，保留现有独立视觉和待发送的截图。 */
+  saveGeneration(this: ModelCredentials<LlmInput, LlmProviderStatus>,
+      vision: ModelCredentials<LlmInput, LlmProviderStatus>,
+      input: (LlmInput & {visionModel?: string})|undefined,
+      protect: (update: () => Promise<LlmProviderStatus>) => Promise<LlmProviderStatus>) {
+    return this.run(() => vision.run(async () => {
+      if (vision.answer !== this || this.slot !== 'llm' || vision.slot !== 'vision' ||
+          (input !== undefined && (!input || typeof input !== 'object' || !('preset' in input) ||
+            'localModelDir' in input || (input.visionModel !== undefined &&
+              typeof input.visionModel !== 'string')))) throw new CredentialError('MODEL_INVALID');
+      const model = input?.visionModel?.trim();
+      if (!model && !vision.linked) return this.commit(input);
+      // 共享状态下要求明确给出视觉型号或空串，拒绝旧页面悄悄切换投递地址。
+      if (input && model === undefined) throw new CredentialError('MODEL_INVALID');
+      if (!this.store || !vision.store) throw new CredentialError('ASR_STORAGE_UNAVAILABLE');
+      const chatFile = this.store;
+      const visionFile = vision.store;
+      if (input) { chatFile.ensureAvailable(); visionFile.ensureAvailable(); }
+      const previous = await this.read().catch(error => { if (input) throw error; return undefined; });
+      const priorVision = await vision.read().catch(error => { if (input) throw error; return undefined; });
+      const empty = {...modelDefaults('deepseek', false), apiKey: ''};
+      const disabled = {...modelDefaults('deepseek', true), apiKey: ''};
+      const chat = input ? normalize('llm', input, previous) : empty;
+      if (!('preset' in chat)) throw new CredentialError('MODEL_INVALID');
+      const {preset, baseUrl, customName} = chat;
+      const reference = model ? {preset, baseUrl, customName, model} : undefined;
+      const visual = reference ? normalize('vision', reference, chat) : disabled;
+      return protect(async () => {
+        let written = false;
+        try {
+          const status = this.sanitize(await this.sync(chat));
+          await vision.sync(visual);
+          if (input) await chatFile.write({slot: 'llm', config: chat});
+          else await chatFile.remove();
+          written = true;
+          // 视觉文件最后原子替换，只含目的地和型号，永远不复制共用密钥。
+          if (reference) await visionFile.write({slot: 'vision', sharedKey: true, config: reference});
+          else await visionFile.remove();
+          vision.linked = !!reference;
+          this.failed = vision.failed = false;
+          return status;
+        } catch (error) {
+          if (written) {
+            await (previous ? chatFile.write({slot: 'llm', config: previous}) : chatFile.remove())
+                .catch(() => { this.failed = true; });
+          }
+          await this.sync(previous ?? empty).catch(() => { this.failed = true; });
+          await vision.sync(priorVision ?? disabled).catch(() => { vision.failed = true; });
+          throw error;
+        }
+      });
+    }));
+  }
+
+  /** 调用方已持有当前槽的队列，避免同队列嵌套等待。 */
+  private async commit(input?: I, directory?: string): Promise<S> {
+    if (!this.store) throw new CredentialError('ASR_STORAGE_UNAVAILABLE');
+    if (input) this.store.ensureAvailable();
+    const previous = input ? await this.read() : await this.read().catch(() => undefined);
+    const empty: Saved = this.slot !== 'embedding' ?
+        {...modelDefaults('deepseek', this.slot === 'vision'), apiKey: ''} :
+        {mode: 'local', localModelDir: ''};
+    // 从共享切回独立服务时，必须重新输入独立密钥。
+    const config = input ? normalize(this.slot, input, this.linked ? undefined : previous, directory) : empty;
+    const result = this.sanitize(await this.sync(config));
+    try {
+      if (input) await this.store.write({slot: this.slot, config});
+      else await this.store.remove();
+    } catch (error) {
+      await this.sync(previous ?? empty).catch(() => { this.failed = true; });
+      throw error;
+    }
+    this.failed = false;
+    this.linked = false;
+    return result;
   }
 }
