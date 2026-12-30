@@ -135,7 +135,7 @@ it('共用密钥只密封一次，重启恢复，落盘失败回滚，切换为�
   const core = new CoreSupervisor(() => {}, vault);
   const root = resolve('../../services/core');
   const input = {preset: 'custom' as const, baseUrl: 'https://chat.invalid/v1',
-    model: 'chat', translationModel: 'translate', visionModel: 'see'};
+    model: 'chat', translationModel: 'translate', visionModel: 'see', thinkingMode: 'max' as const};
   const protect = vi.fn((update: () => ReturnType<typeof core.llm.status>) => update());
   try {
     await core.start(root, dir);
@@ -146,9 +146,10 @@ it('共用密钥只密封一次，重启恢复，落盘失败回滚，切换为�
     const visual = await core.vision.status();
     expect(visual).toMatchObject({model: 'see', maskedKey: chat.maskedKey, configured: true});
     expect(visual.translationModel).toBeUndefined();
+    expect(visual.thinkingMode).toBe('max');
     const marker = await vault.file('vision').decrypt();
     expect(marker).toEqual({slot: 'vision', sharedKey: true,
-      config: {preset: 'custom', baseUrl: input.baseUrl, model: 'see'}});
+      config: {preset: 'custom', baseUrl: input.baseUrl, model: 'see', thinkingMode: 'max'}});
     await core.close();
     await core.start(root, dir);
     expect(core.vision.sharedKey).toBe(true);

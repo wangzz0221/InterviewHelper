@@ -85,7 +85,6 @@ class TranslationWorker:
                         {"role": "user", "content": segment.text},
                     ],
                     model=llm.translation_model or llm.model,
-                    realtime=True,
                 )
         except GenerationError:
             return

@@ -2,9 +2,14 @@
 
 用于 Windows x64 的个人面试准备与模拟练习工具，支持岗位分析、面试包、知识库检索、分轨转写、实时问答、截图解题和记录回看。
 
-## 安装 v1.0
+## v1.1 更新
 
-在 [GitHub Releases](https://github.com/wangzz0221/InterviewHelper/releases/tag/v1.0) 下载安装程序，或完整解压便携版后运行 `Shida.exe`。v1.0 对应开发里程碑 M4.5.1，附件沿用原构建文件名。两个版本均内置运行环境，无需安装开发工具。
+- 主窗口不占用任务栏。双击系统托盘中的拾答图标可恢复窗口。
+- 在设置的「模型调用」中开启模型思考，可选低、高、最高。默认关闭，独立视觉服务可单独设置。仅适配支持切换的 DeepSeek 和 Qwen 型号，其他模型沿用服务商默认值。
+
+## 安装 v1.1
+
+在 [GitHub Releases](https://github.com/wangzz0221/InterviewHelper/releases/tag/v1.1) 下载安装程序，或完整解压便携版后运行 `Shida.exe`。v1.1 对应开发里程碑 M4.5.2。两个版本均内置运行环境，无需安装开发工具。
 
 安装包未签名，运行前可在 PowerShell 用 `Get-FileHash 文件名 -Algorithm SHA256` 对照同名校验文件。切换版本前请先从托盘退出旧版。卸载保留本地用户数据。
 

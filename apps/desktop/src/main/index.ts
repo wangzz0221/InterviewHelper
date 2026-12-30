@@ -30,6 +30,8 @@ function trayIcon() {
 function run(): void {
   const icon = trayIcon();
   const win = new BrowserWindow({
+    // 主窗口只保留系统托盘入口，显示、最小化和恢复时均不创建任务栏按钮。
+    skipTaskbar: true,
     width: 1120, height: 740, show: false, frame: false, title: '拾答', icon,
     transparent: true, backgroundColor: '#00000000',
     webPreferences: {

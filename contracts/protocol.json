@@ -2141,6 +2141,17 @@
           ],
           "default": null,
           "title": "Translationmodel"
+        },
+        "thinkingMode": {
+          "default": "off",
+          "enum": [
+            "off",
+            "low",
+            "high",
+            "max"
+          ],
+          "title": "Thinkingmode",
+          "type": "string"
         }
       },
       "required": [

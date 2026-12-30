@@ -13,7 +13,7 @@ from shida_core.providers.registry import Capability
 
 
 def test_flash_live_only(client: TestClient, sid: str) -> None:
-    """同一模型在实时问答和翻译关闭思考，离线调用不继承该请求参数。"""
+    """同一服务的问答、翻译和离线任务默认关闭思考。"""
     calls = install(client, model="deepseek-flash")
     send(client, "Session.SetMode", sid, {"triggerMode": "manual"})
     send(client, "Question.Ask", sid, {"text": "请解释哈希表"})
@@ -23,8 +23,22 @@ def test_flash_live_only(client: TestClient, sid: str) -> None:
     wait(lambda: len(calls) == 2)
     client.portal.call(client.app.state.core.llm.complete, [{"role": "user", "content": "分析"}])
     assert [body.get("thinking") for body in calls] == [
-        {"type": "disabled"}, {"type": "disabled"}, None,
+        {"type": "disabled"}, {"type": "disabled"}, {"type": "disabled"},
     ]
+
+
+def test_thinking_options(client: TestClient, sid: str) -> None:
+    """按实际模型分配参数，避免把问答服务的字段发给不同的翻译模型。"""
+    calls = install(client, model="deepseek-flash", translationModel="qwen-flash", thinkingMode="high")
+    send(client, "Session.SetMode", sid, {"triggerMode": "manual"})
+    send(client, "Question.Ask", sid, {"text": "解释二分查找"})
+    assert answer(client, sid)["status"] == "completed"
+    assert calls[0]["thinking"] == {"type": "enabled"} and calls[0]["reasoning_effort"] == "high"
+    send(client, "Translation.SetEnabled", sid, {"enabled": True})
+    emit(client, sid, "第一条")
+    wait(lambda: len(calls) == 2)
+    assert calls[1]["enable_thinking"] is True and calls[1]["thinking_budget"] == 4096
+    assert "thinking" not in calls[1]
 
 
 def test_priority(client: TestClient, sid: str) -> None:

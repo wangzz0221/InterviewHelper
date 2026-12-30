@@ -405,6 +405,9 @@ class InterviewPackage(PackageDraft):
     updated_at: str
 
 
+ThinkingMode = Literal["off", "low", "high", "max"]
+
+
 class LlmProviderStatus(WireModel):
     """生成凭据与向量凭据彼此独立。"""
 
@@ -415,6 +418,7 @@ class LlmProviderStatus(WireModel):
     model: str
     masked_key: str | None = None
     translation_model: str | None = None
+    thinking_mode: ThinkingMode = "off"
 
 
 class PromptLayers(WireModel):

@@ -239,6 +239,7 @@ export function validateDirectory(path: string): string {
 export function publicLlm(status: LlmProviderStatus): LlmProviderStatus {
   const {preset, configured, baseUrl, model, translationModel, customName} = status;
   return {preset, configured, baseUrl, model, translationModel, customName,
+    thinkingMode: status.thinkingMode,
     maskedKey: configured ? safeMask(status.maskedKey) : undefined};
 }
 
@@ -285,7 +286,11 @@ function normalize(slot: ModelSlot, input: Input, previous?: Saved, directory?: 
           customName.includes(apiKey)))) {
       throw new CredentialError('MODEL_INVALID');
     }
-    return {preset, customName, baseUrl, model, translationModel, apiKey};
+    const {thinkingMode} = input;
+    if (thinkingMode !== undefined && !['off', 'low', 'high', 'max'].includes(thinkingMode)) {
+      throw new CredentialError('MODEL_INVALID');
+    }
+    return {preset, customName, baseUrl, model, translationModel, thinkingMode, apiKey};
   }
   if (slot === 'embedding' && 'mode' in input && input.mode === 'cloud') {
     return {mode: 'cloud', baseUrl, model, dimension: input.dimension, apiKey};
@@ -377,7 +382,7 @@ export class ModelCredentials<I extends Input, S> extends SerialSlot {
       const chat = input ? normalize('llm', input, previous) : empty;
       if (!('preset' in chat)) throw new CredentialError('MODEL_INVALID');
       const {preset, baseUrl, customName} = chat;
-      const reference = model ? {preset, baseUrl, customName, model} : undefined;
+      const reference = model ? {preset, baseUrl, customName, model, thinkingMode: chat.thinkingMode} : undefined;
       const visual = reference ? normalize('vision', reference, chat) : disabled;
       return protect(async () => {
         let written = false;

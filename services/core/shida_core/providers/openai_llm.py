@@ -39,6 +39,7 @@ class LlmConfig(m.WireModel):
     base_url: str | None = None
     model: str | None = None
     translation_model: m.Identifier | None = None
+    thinking_mode: m.ThinkingMode = "off"
     api_key: ApiKey | None = Field(default=None, exclude=True, repr=False)
 
     def for_vision(self) -> "LlmConfig":
@@ -205,6 +206,24 @@ class _ConnectionPool:
             await client.aclose()
 
 
+def thinking_options(model: str, mode: m.ThinkingMode) -> dict[str, object]:
+    """按本次实际型号选择协议。未知模型和固定思考型号不附加不兼容字段。"""
+    name = model.lower().split("/")[-1]
+    enabled = mode != "off"
+    if name.startswith(("deepseek-flash", "deepseek-v4-", "deepseek-v4.")):
+        return ({"thinking": {"type": "enabled"}, "reasoning_effort": mode}
+                if enabled else {"thinking": {"type": "disabled"}})
+    if name.endswith(("-thinking", "-instruct")):
+        return {}
+    if name.startswith(("qwen-flash", "qwen-plus", "qwen3-vl-flash", "qwen3-vl-plus",
+                        "qwen3.5-", "qwen3.6-", "qwen3.7-", "qwen3.8-")):
+        # 百炼用思考 Token 上限表达预算，关闭时不能同时携带预算。
+        budgets = {"low": 1024, "high": 4096, "max": 8192}
+        return ({"enable_thinking": True, "thinking_budget": budgets[mode]}
+                if enabled else {"enable_thinking": False})
+    return {}
+
+
 class OpenAiCompatibleStreamAdapter:
     """一次请求绑定一份配置。任何失败均交由用户决定是否重新计费。"""
 
@@ -227,6 +246,7 @@ class OpenAiCompatibleStreamAdapter:
             raise m.CommandError(m.ErrorCode.INVALID_ARGUMENT, "服务名称不能为空白", 400)
         self.model = (config.model or default_model).strip()
         self.translation_model = config.translation_model
+        self.thinking_mode = config.thinking_mode
         self.preset = config.preset
         self._key = config.api_key
         key = self._key.get_secret_value() if self._key else ""
@@ -283,6 +303,7 @@ class OpenAiCompatibleStreamAdapter:
             base_url=self.base_url,
             model=self.model,
             translation_model=self.translation_model,
+            thinking_mode=self.thinking_mode,
             masked_key=mask_secret(self._key.get_secret_value() if self._key else ""),
         )
 
@@ -309,6 +330,7 @@ class OpenAiCompatibleStreamAdapter:
             LlmConfig(
                 preset=self.preset, base_url=self.base_url,
                 model=self.translation_model or self.model, api_key=self._key,
+                thinking_mode=self.thinking_mode,
             ),
             transport=self.transport,
             timeouts=Timeouts(first=8, total=20),
@@ -323,15 +345,12 @@ class OpenAiCompatibleStreamAdapter:
     async def _request(
         self, messages: Messages, model: str, max_tokens: int | None,
         progress: _ImageProgress | None = None,
-        *, realtime: bool = False,
     ) -> AsyncGenerator[str, None]:
         """不使用环境代理、重定向或自动重试，认证信息仅进入指定 HTTPS 请求头。"""
         if not self._key:
             raise GenerationError(NOT_CONFIGURED)
         body = {"model": model, "messages": messages, "stream": True}
-        # 只修改本次请求。翻译可能单独选模型，离线整理和面试回答也会共享适配器。
-        if realtime and model == "deepseek-flash":
-            body["thinking"] = {"type": "disabled"}
+        body.update(thinking_options(model, self.thinking_mode))
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         async with (
@@ -362,7 +381,6 @@ class OpenAiCompatibleStreamAdapter:
         max_tokens: int | None = None,
         timeouts: Timeouts | None = None,
         screenshot: bool = False,
-        realtime: bool = False,
     ) -> AsyncGenerator[str, None]:
         """逐段交付正文，异常终态通过 GenerationError 返回，不撤回已交付片段。"""
         loop = asyncio.get_running_loop()
@@ -375,8 +393,7 @@ class OpenAiCompatibleStreamAdapter:
         visible = False
         try:
             async with aclosing(
-                self._request(messages, model or self.model, max_tokens, progress,
-                              realtime=realtime or screenshot)
+                self._request(messages, model or self.model, max_tokens, progress)
             ) as lines:
                 while True:
                     # 绝对截止时间覆盖建连、响应头和所有非正文心跳，不能按 TCP 包续时。
@@ -486,14 +503,13 @@ class OpenAiCompatibleStreamAdapter:
         model: str | None = None,
         max_tokens: int | None = None,
         timeouts: Timeouts | None = None,
-        realtime: bool = False,
     ) -> str:
         """翻译、分析和探测只接受完整成功的结果，不保存中间片段。"""
         return "".join(
             [
                 text
                 async for text in self.stream(
-                    messages, model=model, max_tokens=max_tokens, timeouts=timeouts, realtime=realtime
+                    messages, model=model, max_tokens=max_tokens, timeouts=timeouts
                 )
             ]
         ).strip()

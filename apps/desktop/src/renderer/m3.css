@@ -28,6 +28,13 @@
 .models .model-service:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .models .model-service :is(input, select, .stealth-select) { background: rgb(var(--side) / .6); }
 .model-roles { padding: 8px 0 3px; }
+.models .thinking-control { padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.models .thinking-control label { margin: 0; display: flex; align-items: center; gap: 6px; }
+.thinking-control .row { min-height: 32px; gap: 14px; flex-wrap: wrap; }
+.thinking-control [role=group] { display: flex; gap: 4px; }
+.thinking-control button { padding: 4px 13px; font-size: 13px; }
+.thinking-control button[aria-pressed=true] { background: var(--blue); color: white; }
+.thinking-control small { display: block; margin-top: 4px; }
 .model-role { display: grid; grid-template-columns: minmax(245px, 39%) minmax(0, 1fr);
   align-items: center; gap: 8px 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
 .role-purpose { display: flex; align-items: flex-start; gap: 10px; }

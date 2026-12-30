@@ -87,6 +87,12 @@ it('模型调用在同一面板选择三个型号，按需读取列表，翻译�
   fireEvent.click(await screen.findByText('设置'));
   const card = within(await screen.findByRole('article', {name: '模型调用'}));
   await card.findByDisplayValue(saved.maskedKey);
+  const thinking = card.getByLabelText<HTMLInputElement>('模型思考');
+  expect(thinking.checked).toBe(false);
+  expect(card.queryByText('最高')).toBeNull();
+  fireEvent.click(thinking);
+  expect(card.getByText('低').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(card.getByText('高'));
   expect(card.getAllByLabelText('API Key')).toHaveLength(1);
   expect(api.listLlmModels).not.toHaveBeenCalled();
   expect(card.getByPlaceholderText('留空跟随问答模型')).toBeTruthy();
@@ -104,6 +110,7 @@ it('模型调用在同一面板选择三个型号，按需读取列表，翻译�
   await card.findByText('模型配置已保存');
   expect(api.saveLlmConfig).toHaveBeenCalledWith(expect.objectContaining({
     model: 'answer-id', translationModel: 'translation-id', visionModel: 'image-id', apiKey: undefined,
+    thinkingMode: 'high',
   }));
   expect(api.saveVisionConfig).not.toHaveBeenCalled();
   expect(card.getByLabelText<HTMLInputElement>('视觉模型（可选）').value).toBe('image-id');

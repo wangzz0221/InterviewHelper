@@ -158,7 +158,7 @@ class AnswerEngine:
                 )
                 db.execute("UPDATE answer_tasks SET outbound_stage='sending' WHERE task_id=?",
                            (task.task_id,))
-                response = llm.stream_multimodal(request) if batch else llm.stream(request, realtime=True)
+                response = llm.stream_multimodal(request) if batch else llm.stream(request)
                 async with aclosing(response) as stream:
                     async for delta in stream:
                         if prefixes:
@@ -207,7 +207,7 @@ class AnswerEngine:
                     text, snapshot, hits, package, parent,
                     conversation=recent_conversation(db, sid, task.question_id),
                 )
-                async with aclosing(llm.stream(request, realtime=True)) as stream:
+                async with aclosing(llm.stream(request)) as stream:
                     async for delta in stream:
                         if not publish(delta):
                             return

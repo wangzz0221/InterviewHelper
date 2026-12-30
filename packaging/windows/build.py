@@ -7,8 +7,8 @@ import sys
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "release/Shida-M4.5.1-win-x64.zip"
-OUTPUT = ROOT / "release/Shida-Setup-M4.5.1-x64.exe"
+SOURCE = ROOT / "release/Shida-v1.1-win-x64.zip"
+OUTPUT = ROOT / "release/Shida-Setup-v1.1-x64.exe"
 TEMP = ROOT / ".smoke"
 
 

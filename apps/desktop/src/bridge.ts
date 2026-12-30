@@ -85,6 +85,7 @@ export interface LlmInput {
   baseUrl: string;
   model: string;
   translationModel?: string;
+  thinkingMode?: LlmProviderStatus['thinkingMode'];
   apiKey?: string;
 }
 export type EmbeddingInput = {mode: 'local'} | {

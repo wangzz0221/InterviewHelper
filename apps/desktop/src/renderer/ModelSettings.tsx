@@ -11,8 +11,29 @@ import {StealthSelect} from './StealthSelect';
 type Visual = LlmProviderStatus & {sharedKey?: boolean};
 
 /** 只复制可编辑的公开字段，避免把掩码或共享引用当成密钥回传。 */
-function fields({preset, baseUrl, model, translationModel, customName}: LlmProviderStatus): LlmInput {
-  return {preset, baseUrl, model, translationModel, customName};
+function fields({preset, baseUrl, model, translationModel, customName, thinkingMode}: LlmProviderStatus): LlmInput {
+  return {preset, baseUrl, model, translationModel, customName, thinkingMode};
+}
+
+/** 与服务一起保存。旧配置不含档位时保持关闭，避免切换版本后突然增加等待。 */
+function ThinkingControl({draft, update, label = '模型思考'}: {
+  draft: LlmInput; update: (next: LlmInput) => void; label?: string;
+}) {
+  const mode = draft.thinkingMode ?? 'off';
+  const enabled = mode !== 'off';
+  return <div className="thinking-control">
+    <div className="row">
+      <label><input type="checkbox" role="switch" checked={enabled}
+          onChange={e => update({...draft, thinkingMode: e.target.checked ? 'low' : 'off'})}/> {label}</label>
+      {enabled && <div role="group" aria-label={label + '强度'}>
+        {([['low', '低'], ['high', '高'], ['max', '最高']] as const).map(([value, title]) =>
+          <button type="button" key={value} aria-pressed={mode === value}
+              onClick={() => update({...draft, thinkingMode: value})}>{title}</button>)}
+      </div>}
+    </div>
+    <small>{enabled ? '强度越高，等待时间和费用可能增加。' : '关闭可减少首字等待。'}
+      适用于支持切换的 DeepSeek 和 Qwen 型号，其他型号沿用服务商默认值。</small>
+  </div>;
 }
 
 function sameService(draft: LlmInput, saved?: LlmProviderStatus): boolean {
@@ -112,6 +133,7 @@ function IndependentVision({saved, onSave}: {saved?: Visual; onSave: (next: Visu
     {saved?.sharedKey && <small>保存独立服务后才会停止共享。</small>}
     <ServiceFields draft={draft} update={set} saved={current} secret={key} standalone/>
     <label>视觉模型<input value={draft.model} onChange={e => set({...draft, model: e.target.value})}/></label>
+    <ThinkingControl draft={draft} update={set} label="视觉模型思考"/>
     <div className="row">
       <button className="primary" onClick={() => void run(async () => {
         const next = await api.saveVisionConfig({...draft, apiKey: key.current?.take()});
@@ -212,6 +234,7 @@ export function ModelSettings() {
             value={visual} fallback="留空关闭截图解题" choices={choices}
             change={value => { choose(value); setMessage(''); }}/>}
       </div>
+      <ThinkingControl draft={draft} update={pick}/>
       <div className="row model-help">
         <small>{independent ? '问答与翻译共用密钥。' : '以上模型共用同一 API Key。'}</small>
         <div className="spacer"/>

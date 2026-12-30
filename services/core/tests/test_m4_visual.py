@@ -128,6 +128,7 @@ def test_batch(client: TestClient, sid: str, calls: list[dict], monkeypatch: pyt
     assert version["text"] == "截图解题 · twoSum" and version["extractedStem"] == "twoSum"
     assert len(version["answers"]) == len(calls) == 1
     assert "thinking" not in calls[0]
+    assert calls[0]["enable_thinking"] is False and "thinking_budget" not in calls[0]
     assert len(calls[0]["messages"][1]["content"]) == 4
     system = calls[0]["messages"][0]["content"]
     assert "不要复述、抄写或概括题目描述" in system and "<!--" not in system

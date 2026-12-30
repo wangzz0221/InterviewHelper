@@ -196,6 +196,7 @@ export interface LlmProviderStatus {
   model: string;
   maskedKey?: string;
   translationModel?: string;
+  thinkingMode?: 'off'|'low'|'high'|'max';
 }
 
 export interface PromptLayers {
