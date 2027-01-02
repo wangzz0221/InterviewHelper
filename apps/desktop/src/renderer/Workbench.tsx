@@ -5,13 +5,14 @@ import {
   ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
   Mic, MicOff, PanelRightClose, RectangleHorizontal, ShieldAlert, Square,
 } from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import type {WindowState} from '../bridge';
 import {AppearanceControls, PassThroughControl, WindowBar} from './Appearance';
 import {CaptureBar} from './CaptureBar';
 import {QuestionPanel} from './QuestionPanel';
 import {StealthSelect} from './StealthSelect';
-import {project, trackActive, type ViewSnapshot} from './stream';
+import {Levels, useWorkbenchStream} from './useWorkbenchStream';
+import {trackActive} from './stream';
 import {MicTranscript, TranscriptPanel, useTranscriptSelection} from './TranscriptPanel';
 import {useQuestionActions} from './useQuestionActions';
 
@@ -33,7 +34,8 @@ interface ToolbarProps {
   end?: () => void;
   busy?: boolean;
   interview?: {
-    session: Snapshot;
+    session: Pick<Snapshot, 'triggerMode'|'translation'>;
+    manualBusy: boolean;
     busy: boolean;
     mode: (mode: TriggerMode) => void;
     translate: (value: Language|'off') => void;
@@ -57,7 +59,7 @@ function CycleControls({interview, full}: {
   </>;
 }
 
-export function Toolbar({state, online, start, end, busy, mic, interview}: ToolbarProps) {
+export const Toolbar = memo(function Toolbar({state, online, start, end, busy, mic, interview}: ToolbarProps) {
   const {control} = window.shida;
   const collapsed = state.layout === 'collapsed';
 
@@ -108,10 +110,9 @@ export function Toolbar({state, online, start, end, busy, mic, interview}: Toolb
     {end && <button className="finish" data-tip="结束面试" aria-label="结束面试"
         disabled={busy} onClick={end}><Square/><span>结束面试</span></button>}
     {interview && !collapsed && <CaptureBar
-        passThrough={state.passThrough} manualBusy={interview.session.questions.some(q =>
-          q.triggerSource !== 'auto' && q.versions.at(-1)?.answers.at(-1)?.status === 'running')}/>}
+        passThrough={state.passThrough} manualBusy={interview.manualBusy}/>}
   </WindowBar>;
-}
+});
 
 interface WorkbenchProps {
   initial: Snapshot;
@@ -123,7 +124,6 @@ interface WorkbenchProps {
 }
 
 export function Workbench({initial, state, online, onEnd, startingAudio, audioWarning}: WorkbenchProps) {
-  const [session, setSession] = useState<ViewSnapshot>(initial);
   const [wide, setWide] = useState(window.innerWidth >= 1100);
   const [folded, setFolded] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -132,6 +132,8 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
   const [micBusy, setMicBusy] = useState(false);
   const [micReceipt, setMicReceipt] = useState<CommandReceipt<'Track.SetTranscription'>>();
   const [micError, setMicError] = useState('');
+  const {session, levels, translationActive} = useWorkbenchStream(initial, state.visible && state.layout !== 'collapsed',
+      setConnected, setError);
   const compact = state.layout === 'compact';
   const three = wide && !folded && !compact;
   const id = initial.sessionId;
@@ -149,32 +151,16 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
   const self = <MicTranscript track={mic} segments={segments}/>;
   const actions = useQuestionActions(id, ending || !online || !connected || session.status !== 'active');
   const selection = useTranscriptSelection(segments, demoAllowed, actions.ask);
+  const {chosen, generate} = selection;
+  const questionSelection = useMemo(() => ({chosen, generate}), [chosen, generate]);
   // 固定或回看旧题时，两处追问必须同时指向界面显示的题目。
   const current = session.questions.find(q => q.questionId === actions.selected) ?? session.questions.at(-1);
 
   useEffect(() => {
     const resize = () => setWide(window.innerWidth >= 1100);
     window.addEventListener('resize', resize);
-    const off = window.shida.subscribe(id, update => {
-      if (update.kind === 'connection') setConnected(update.connected);
-      setSession(previous => project(previous, update));
-    });
-    return () => { off(); window.removeEventListener('resize', resize); };
-  }, [id]);
-
-  useEffect(() => {
-    if (!session.needsSnapshot || !connected) return;
-    // 纯投影只标记缺口，避免在 React 状态更新器重复执行 IPC。切场、换代后丢弃旧响应。
-    let stale = false;
-    const epoch = session.serviceEpoch;
-    void window.shida.snapshot(id).then(snapshot => {
-      if (!stale) setSession(previous => previous.serviceEpoch === epoch && previous.needsSnapshot ?
-        project(previous, {kind: 'snapshot', snapshot}) : previous);
-    }).catch(() => {
-      if (!stale) setError('回答增量不连续，暂未取得完整快照');
-    });
-    return () => { stale = true; };
-  }, [id, connected, session.needsSnapshot, session.serviceEpoch, session.committedSeq]);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
 
   const [changing, setChanging] = useState(false);
   const [settingError, setSettingError] = useState('');
@@ -182,14 +168,14 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
   // 即使切换布局来自全局热键，也要停掉后续收费请求，不在返回工作台时自动重启。
   // 控件只读有序事件投影，不让稍后到达的回执覆盖更高序号。
   useEffect(() => {
-    if (!hidden || !session.translation.enabled || !online || session.status !== 'active') return;
+    if (!hidden || !translationActive || !online) return;
     void window.shida.command<'Translation.SetEnabled'>({
       commandId: crypto.randomUUID(), sessionId: id, type: 'Translation.SetEnabled',
       payload: {enabled: false},
     }).catch(() => setSettingError('未确认翻译关闭，请返回完整布局检查或紧急停止。'));
-  }, [id, hidden, online, session.translation.enabled, session.status]);
+  }, [id, hidden, online, translationActive]);
 
-  async function change(value: TriggerMode|Language|'off') {
+  const change = useCallback(async (value: TriggerMode|Language|'off') => {
     setChanging(true);
     setSettingError('');
     try {
@@ -206,9 +192,9 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
     } finally {
       setChanging(false);
     }
-  }
+  }, [id]);
 
-  async function toggleMic() {
+  const toggleMic = useCallback(async () => {
     setMicBusy(true);
     setMicError('');
     try {
@@ -224,9 +210,9 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
     } finally {
       setMicBusy(false);
     }
-  }
+  }, [id, enabled, mic?.deviceId]);
 
-  async function end() {
+  const end = useCallback(async () => {
     setEnding(true);
     try {
       const receipt = await window.shida.command<'Session.End'>({
@@ -237,14 +223,22 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
       setEnding(false);
       setError('尚未确认结束，请检查服务连接。');
     }
-  }
-  return <>
+  }, [id, onEnd]);
+
+  const {triggerMode, translation, questions, candidates, packageId, sessionId} = session;
+  const manualBusy = questions.some(q => q.triggerSource !== 'auto' &&
+      q.versions.at(-1)?.answers.at(-1)?.status === 'running');
+  const interview = useMemo(() => ({session: {triggerMode, translation}, manualBusy,
+    busy: changing || ending || !online || !connected, mode: change, translate: change}),
+      [triggerMode, translation, manualBusy, changing, ending, online, connected, change]);
+  const micControls = useMemo(() => ({enabled, toggle: toggleMic,
+    busy: micBusy || startingAudio || ending || (!enabled && (!online || !connected))}),
+      [enabled, toggleMic, micBusy, startingAudio, ending, online, connected]);
+  const questionState = useMemo(() => ({questions, candidates, packageId, sessionId, triggerMode}),
+      [questions, candidates, packageId, sessionId, triggerMode]);
+  return <Levels.Provider value={levels}>
     <Toolbar state={state} online={online && connected} start={session.startedAt}
-        interview={{session, busy: changing || ending || !online || !connected,
-          mode: value => void change(value), translate: value => void change(value)}}
-        busy={ending || startingAudio} end={() => void end()}
-        mic={{enabled, busy: micBusy || startingAudio || ending || (!enabled && (!online || !connected)),
-          toggle: () => void toggleMic()}}/>
+        interview={interview} busy={ending || startingAudio} end={end} mic={micControls}/>
     <div hidden={state.layout === 'collapsed'} className={'workspace ' +
         (compact ? 'compact' : three ? 'three' : 'two')}>
       {/* 精简布局只隐藏左侧面板，避免丢失已选但尚未发送的片段。 */}
@@ -255,11 +249,11 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
         {!three && self}
         {wide && folded && <button onClick={() => setFolded(false)}><Maximize2/>展开本人栏</button>}
       </aside>
-      <QuestionPanel state={state} session={session} actions={actions} current={current}
-          selection={selection} error={error || settingError || micError || audioWarning}/>
+      <QuestionPanel state={state} session={questionState} actions={actions} current={current}
+          selection={questionSelection} error={error || settingError || micError || audioWarning}/>
       {three && <aside>{self}
         <button onClick={() => setFolded(true)}><PanelRightClose/>收起本人栏</button>
       </aside>}
     </div>
-  </>;
+  </Levels.Provider>;
 }

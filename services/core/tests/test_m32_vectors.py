@@ -40,6 +40,7 @@ def test_matrix(client: TestClient) -> None:
         index = library.index
         index.adapter = Synthetic()
         doc = await library.ingest(ImportDocument(text="无词法重叠"))
+        single = await library.ingest(ImportDocument(text="独立版本"))
         with library.store.transaction() as db:
             db.execute(
                 "INSERT INTO index_generations VALUES('g',?,?,?,?,?,?,'ready','t')",
@@ -47,7 +48,8 @@ def test_matrix(client: TestClient) -> None:
             )
             db.executemany(
                 "INSERT INTO chunks VALUES(?,?,?,'',NULL,'例',0,1,?)",
-                ((str(i), doc.version_id, i + 1, str(i)) for i in range(5000)),
+                ((str(i), single.version_id if str(i) == expected[0][0] else doc.version_id,
+                  i + 1, str(i)) for i in range(5000)),
             )
             db.executemany(
                 "INSERT INTO index_members VALUES('g',?,?)",
@@ -68,10 +70,11 @@ def test_matrix(client: TestClient) -> None:
             assert await search
         matrix = retriever._cache[("g", "local")]
         assert matrix.values.shape == (5000, 512) and matrix.values.dtype == np.float32
-        result = matrix.top(set(matrix.ids), vector.tolist())
+        result = matrix.top({doc.version_id, single.version_id}, vector.tolist())
         assert [k for k, _ in result] == [k for k, _ in expected]
         assert [v for _, v in result] == pytest.approx([v for _, v in expected], abs=1e-5)
-        assert len(matrix.top({expected[0][0]}, vector.tolist())) == 1
+        filtered = matrix.top({single.version_id}, vector.tolist())
+        assert len(filtered) == 1 and filtered[0][0] == expected[0][0]
         assert await retriever.search("query", [doc.version_id])
         assert retriever._cache[("g", "local")] is matrix
         library.revoke(doc.document_id)

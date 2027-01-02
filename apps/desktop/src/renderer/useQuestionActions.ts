@@ -1,6 +1,6 @@
 /** 选句和键盘提问共用命令入口与选题规则，不在前端另建题目或伪造回答。 */
 import type {CommandEnvelope} from '@shida/contracts';
-import {useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 
 type Action = 'Question.Ask'|'Question.Edit'|'Answer.Retry'|'Answer.Cancel'|
     'Question.Confirm'|'Question.Dismiss';
@@ -13,11 +13,11 @@ export function useQuestionActions(sessionId: string, disabled: boolean) {
   const [failure, setFailure] = useState('');
   const blocked = disabled || busy;
 
-  function choose(selected = '', pinned = false) {
+  const choose = useCallback((selected = '', pinned = false) => {
     setFocus({selected, pinned});
-  }
+  }, []);
 
-  async function send(command: CommandEnvelope<Action>): Promise<boolean> {
+  const send = useCallback(async (command: CommandEnvelope<Action>): Promise<boolean> => {
     if (blocked) return false;
     setBusy(true);
     setFailure('');
@@ -38,14 +38,15 @@ export function useQuestionActions(sessionId: string, disabled: boolean) {
     } finally {
       setBusy(false);
     }
-  }
+  }, [blocked]);
 
-  async function ask(text: string, segmentIds?: string[], parentQuestionId?: string): Promise<boolean> {
+  const ask = useCallback(async (text: string, segmentIds?: string[], parentQuestionId?: string): Promise<boolean> => {
     if (!text.trim() || edit !== undefined) return false;
     return send({commandId: crypto.randomUUID(), sessionId, type: 'Question.Ask',
       payload: {text: text.trim(), contentFormat: 'mixed',
         ...(segmentIds?.length ? {segmentIds} : {}), ...(parentQuestionId ? {parentQuestionId} : {})}});
-  }
+  }, [edit, send, sessionId]);
 
-  return {...focus, choose, edit, setEdit, busy, blocked, failure, ask, send};
+  return useMemo(() => ({...focus, choose, edit, setEdit, busy, blocked, failure, ask, send}),
+      [focus, choose, edit, busy, blocked, failure, ask, send]);
 }

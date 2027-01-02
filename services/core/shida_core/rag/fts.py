@@ -42,7 +42,8 @@ def search_tokens(text: str) -> str:
 
 def match_expression(terms: set[str]) -> str:
     """短语优先，限制超长粘贴问题的表达式复杂度。"""
+    significant = {t for t in terms if len(t) > 1 or t.isascii()}
     return " OR ".join(
         '"' + _alias(t) + '"'
-        for t in sorted(terms, key=lambda t: (-len(t), t))[:128]
+        for t in sorted(significant or terms, key=lambda t: (-len(t), t))[:128]
     )

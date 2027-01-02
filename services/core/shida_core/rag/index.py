@@ -32,6 +32,7 @@ class VectorIndex:
         self.local = local or LocalOnnxBgeEmbedding()
         self.adapter = self.local
         self.cloud: CloudOpenAiEmbedding | None = None
+        self._retired: list[CloudOpenAiEmbedding] = []
         self.job: asyncio.Task[None] | None = None
         self.building: str | None = None
         self._ticket: str | None = None
@@ -50,6 +51,19 @@ class VectorIndex:
                 LocalOnnxBgeEmbedding, config.local_model_dir or None
             )
         self.configure(config, local=local)
+        await self._drain()
+
+    async def _drain(self) -> None:
+        """同步换配置时先停止旧端点出站，在下一次异步切换或退出时释放连接。"""
+        while self._retired:
+            await self._retired.pop().aclose()
+
+    async def aclose(self) -> None:
+        """退出时停止重建并回收所有向量连接。"""
+        self.cancel_rebuild()
+        if self.cloud:
+            await self.cloud.aclose()
+        await self._drain()
 
     def configure(
         self, config: EmbeddingConfig, *, local: LocalOnnxBgeEmbedding | None = None
@@ -61,6 +75,9 @@ class VectorIndex:
         self.cancel_rebuild()
         if local is not None:
             self.local = local
+        if self.cloud:
+            self.cloud.retire()
+            self._retired.append(self.cloud)
         self.cloud = cloud
         self.adapter = cloud or self.local
         self.invalidate()
@@ -195,14 +212,23 @@ class VectorIndex:
             self.job.cancel()
             self._end(self.building, "cancelled")
 
+    def _collect(self) -> None:
+        """保留代次审计记录，由外键级联删除对应问题向量。"""
+        self.store.db.execute(
+            "DELETE FROM index_members WHERE generation_id IN "
+            "(SELECT generation_id FROM index_generations WHERE status NOT IN ('ready','building'))"
+        )
+
     def _end(self, generation: str, status: str) -> None:
         """迟到的任务不能发布索引，也不能清除后继任务的句柄。"""
         if generation != self.building:
             return
-        self.store.db.execute(
-            "UPDATE index_generations SET status=? WHERE generation_id=? AND status='building'",
-            (status, generation),
-        )
+        with self.store.transaction():
+            self.store.db.execute(
+                "UPDATE index_generations SET status=? WHERE generation_id=? AND status='building'",
+                (status, generation),
+            )
+            self._collect()
         self.building = None
         self._building_versions.clear()
 
@@ -224,12 +250,12 @@ class VectorIndex:
                 # 批量跨文档填满 16 块，但只能从预览冻结集合与实时授权的交集中取。
                 rows = db.execute(
                     "SELECT c.rowid,c.chunk_id,coalesce(x.embedding_text,c.text),x.question "
-                    "FROM chunks c LEFT JOIN chunk_context x USING(chunk_id) "
-                    "JOIN document_versions v USING(version_id) JOIN documents d USING(document_id) "
+                    "FROM chunks c NOT INDEXED CROSS JOIN document_versions v USING(version_id) "
+                    "CROSS JOIN documents d USING(document_id) LEFT JOIN chunk_context x USING(chunk_id) "
                     "WHERE c.version_id IN (SELECT value FROM json_each(?)) AND c.rowid>? "
                     "AND v.parse_status!='revoked' AND d.deleted=0 AND (?=0 OR d.cloud_consent=1) "
                     "ORDER BY c.rowid LIMIT ?",
-                    (scope, cursor, cloud, 16 if cloud else 1),
+                    (scope, cursor, cloud, 16 if cloud else 64),
                 ).fetchall()
                 if not rows:
                     break
@@ -264,23 +290,24 @@ class VectorIndex:
                     raise ValueError("建库授权已变化")
                 if len(vectors) != len(inputs):
                     raise ValueError("向量数量不符")
-                output = iter(vectors)
-                for row in rows:
-                    chunk_id = row[1]
-                    vector = normalize(next(output), fp.dimension)
-                    if not fp.dimension:
-                        fp = replace(fp, dimension=len(vector))
-                    db.execute(
-                        "INSERT INTO index_members VALUES(?,?,?)",
-                        (generation, chunk_id, array("f", vector).tobytes()),
-                    )
-                    if row[3]:
-                        question = normalize(next(output), fp.dimension)
+                with self.store.transaction():
+                    output = iter(vectors)
+                    for row in rows:
+                        chunk_id = row[1]
+                        vector = normalize(next(output), fp.dimension)
+                        if not fp.dimension:
+                            fp = replace(fp, dimension=len(vector))
                         db.execute(
-                            "INSERT INTO question_vectors VALUES(?,?,?)",
-                            (generation, chunk_id, array("f", question).tobytes()),
+                            "INSERT INTO index_members VALUES(?,?,?)",
+                            (generation, chunk_id, array("f", vector).tobytes()),
                         )
-                    processed += 1
+                        if row[3]:
+                            question = normalize(next(output), fp.dimension)
+                            db.execute(
+                                "INSERT INTO question_vectors VALUES(?,?,?)",
+                                (generation, chunk_id, array("f", question).tobytes()),
+                            )
+                        processed += 1
             if not processed:
                 raise ValueError("无可用分块")
             with self.store.transaction():
@@ -295,6 +322,7 @@ class VectorIndex:
                     "WHERE generation_id=? AND status='building'",
                     (fp.dimension, generation),
                 )
+                self._collect()
             adapter.fingerprint = fp
             self.invalidate()
             self.building = None

@@ -16,12 +16,43 @@ function date(row: SessionInfo): string {
   return new Date(row.startedAt).toLocaleString('zh-CN', {hour12: false});
 }
 
+/** 操作期间冻结当前选择，只展示回执，不展示原始异常。 */
+function useSessionExport() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function run(sessionIds: string[], format: 'md'|'json'|'copy') {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (format === 'copy') {
+        const result = await window.shida.copySessionMarkdown(sessionIds[0]);
+        setMessage(result.copied ? '已复制 Markdown' : '内容过长，请改用文件导出。');
+      } else {
+        const result = await window.shida.exportSessions({sessionIds, format});
+        setMessage(result.canceled ? '已取消导出' : '已导出 ' + result.exported + ' 场面试');
+      }
+    } catch {
+      setMessage(format === 'copy' ? '复制失败，请重试。' : '导出未完成，请检查保存位置及已写入的文件。');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return {busy, run, feedback: message && <p role="status">{message}</p>};
+}
+
 /** 字幕与问答相互独立；只回看定稿，译文按片段标识关联，不能按时间猜测归属。 */
 function Review({snapshot, back}: {snapshot: Snapshot; back: () => void}) {
+  const action = useSessionExport();
   const lines = snapshot.segments.filter(s => s.isFinal).sort((a, b) => a.startMs - b.startMs);
   return <section className="page scroll">
-    <button className="review-back" onClick={back}><ArrowLeft/>返回列表</button>
+    <button className="review-back" disabled={action.busy} onClick={back}><ArrowLeft/>返回列表</button>
     <h1>{scenario(snapshot)} · {date(snapshot)}</h1>
+    <div className="row">
+      <button disabled={action.busy} onClick={() => void action.run([snapshot.sessionId], 'copy')}>复制 Markdown</button>
+      <button disabled={action.busy} onClick={() => void action.run([snapshot.sessionId], 'md')}>导出 Markdown</button>
+      <button disabled={action.busy} onClick={() => void action.run([snapshot.sessionId], 'json')}>导出 JSON</button>
+    </div>
+    {action.feedback}
     <article className="panel m3">
       <h2>本场双轨字幕记录（{lines.length} 条）</h2>
       <div className="scroll chunks">{lines.map(line =>
@@ -71,7 +102,8 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
         .toLowerCase().includes(filter.trim().toLowerCase()));
   const eligible = matches.filter(row => row.status !== 'active');
   const marked = eligible.filter(row => checked.has(row.sessionId));
-  const locked = loading || !!deleting;
+  const action = useSessionExport();
+  const locked = loading || !!deleting || action.busy;
 
   // hidden 会使浏览器重新计算可滚动范围。待表格恢复布局后再定位，避免焦点自动滚动。
   useLayoutEffect(() => {
@@ -135,6 +167,10 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
             onChange={event => search(event.target.value)} placeholder="搜索场景、时间、状态或会话 ID"/></label>
         <button data-tip="刷新记录" disabled={locked} onClick={refresh}><RefreshCw/>刷新</button>
         <div className="spacer"/>
+        {!!marked.length && (['md', 'json'] as const).map(format =>
+          <button key={format} disabled={locked}
+              onClick={() => void action.run(marked.map(row => row.sessionId), format)}>
+            批量导出 {format.toUpperCase()}（{marked.length}）</button>)}
         {!!marked.length && <button className="danger" disabled={locked} onClick={() => confirm(marked)}>
           <Trash2/>删除选中（{marked.length}）</button>}
       </div>
@@ -146,6 +182,7 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
           <button className="danger" disabled={loading} onClick={() => void remove()}>确认删除</button></div>
       </div>}
       {error && <p role="alert">{error}</p>}
+      {action.feedback}
       <div className="table-wrap scroll" ref={list}>
         <table><thead><tr><th><input type="checkbox" aria-label="全选当前筛选结果"
             disabled={locked || !eligible.length} checked={!!eligible.length && marked.length === eligible.length}
@@ -166,6 +203,9 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
             <td><span className={'badge ' + row.status}>{labels[row.status]}</span></td>
             <td><div className="row"><button disabled={locked} className="link"
                 onClick={e => void open(row.sessionId, e.currentTarget)}>查看详情<ChevronRight/></button>
+              {(['md', 'json'] as const).map(format =>
+                <button key={format} className="link" disabled={locked} data-tip={'导出 ' + format.toUpperCase()}
+                    onClick={() => void action.run([row.sessionId], format)}>{format.toUpperCase()}</button>)}
               <button className="history-remove danger" data-tip="删除记录" aria-label={'删除记录 ' + scenario(row) + ' ' + date(row)}
                   disabled={locked || row.status === 'active'} onClick={() => confirm([row])}><Trash2/></button>
             </div></td>

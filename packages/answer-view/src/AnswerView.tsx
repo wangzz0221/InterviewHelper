@@ -1,6 +1,6 @@
 /** 只展示当前回答的安全语义节点。所有对外动作都由用户点击触发。 */
 import type {TerminalStatus} from '@shida/contracts';
-import {createElement, useEffect, useMemo, useState, type ReactNode} from 'react';
+import {createElement, memo, useEffect, useMemo, useState, type ReactNode} from 'react';
 
 import {highlight} from './highlight.js';
 import {renderAnswerContent, type AnswerFormat} from './parse.js';
@@ -64,7 +64,7 @@ interface CodeProps {
   onCopy?: CopyHandler;
 }
 
-function CodeBlock({text, language, onCopy}: CodeProps) {
+const CodeBlock = memo(function CodeBlock({text, language, onCopy}: CodeProps) {
   const [wrap, setWrap] = useState(false);
   const content = useMemo(() => {
     try {
@@ -85,7 +85,7 @@ function CodeBlock({text, language, onCopy}: CodeProps) {
       <code>{content}</code>
     </pre>
   </div>;
-}
+});
 
 const tableContainers = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr']);
 

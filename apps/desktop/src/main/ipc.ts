@@ -1,5 +1,7 @@
 /** 单业务窗只接受自身顶层文档的请求；敏感异常不得通过 IPC 序列化。 */
 import {randomUUID} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
+import {formatSessionJson, formatSessionMarkdown, safeExportFileName, writeUniqueFile} from './sessionExport';
 import {
   BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents,
 } from 'electron';
@@ -251,6 +253,43 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('prompts:save', api.savePrompts);
   handle('prompts:preview', api.previewPrompts);
   handle('history:delete', api.deleteSessions);
+  handle<Parameters<DesktopApi['exportSessions']>[0]>('history:export', async input => {
+    if (!Array.isArray(input?.sessionIds) || !input.sessionIds.length ||
+        !Array.from(input.sessionIds).every(validId) ||
+        (input.format !== 'md' && input.format !== 'json')) throw new Error('导出参数无效');
+    const ids = [...new Set(input.sessionIds)];
+    const format = input.format;
+    const render = format === 'md' ? formatSessionMarkdown : formatSessionJson;
+    const win = BrowserWindow.fromWebContents(contents);
+    if (!win) throw new Error('窗口不可用');
+    const canceled = {exported: 0, canceled: true};
+    if (ids.length === 1) {
+      const snapshot = await core.snapshot(ids[0]);
+      const result = await dialog.showSaveDialog(win, {
+        defaultPath: safeExportFileName(snapshot, format),
+        filters: [{name: format === 'md' ? 'Markdown' : 'JSON', extensions: [format]}],
+      });
+      if (result.canceled || !result.filePath) return canceled;
+      await writeFile(result.filePath, render(snapshot));
+    } else {
+      const result = await dialog.showOpenDialog(win, {properties: ['openDirectory', 'createDirectory']});
+      if (result.canceled || !result.filePaths[0]) return canceled;
+      // 逐场读取和写入，避免批量导出时同时持有所有回答正文。
+      for (const id of ids) {
+        const snapshot = await core.snapshot(id);
+        await writeUniqueFile(result.filePaths[0], safeExportFileName(snapshot, format), render(snapshot));
+      }
+    }
+    return {exported: ids.length, canceled: false};
+  });
+  handle('history:copyMarkdown', async id => {
+    if (!validId(id)) throw new Error('会话标识无效');
+    const markdown = formatSessionMarkdown(await core.snapshot(id));
+    const charCount = markdown.length;
+    if (charCount > 524288) return {copied: false, truncated: true, charCount};
+    clipboard.writeText(markdown);
+    return {copied: true, charCount};
+  });
   handle('core:sessions', async () => {
     const rows = await core.sessions();
     // 启动回执超时后仍可能已经落库；先让紧停能路由到实际会话，再交给界面显示。

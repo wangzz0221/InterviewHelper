@@ -82,6 +82,9 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
   });
   const rows = live ? [live, ...records] : records;
   window.shida = {
+    exportSessions: vi.fn(async ({sessionIds}: {sessionIds: string[]}) =>
+      ({exported: sessionIds.length, canceled: false})),
+    copySessionMarkdown: vi.fn(async () => ({copied: true, charCount: 100})),
     copyText: vi.fn(async (_text: string) => {}),
     capture: vi.fn(), codingWidth: vi.fn(), selectDisplay: vi.fn(),
     captureState: vi.fn(async () => ({phase: 'idle' as const, targetDisplayId: 1, displayNeedsConfirm: false,

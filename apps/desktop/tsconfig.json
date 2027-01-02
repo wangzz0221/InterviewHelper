@@ -13,5 +13,5 @@
       "@shida/answer-view/styles.css": ["../../packages/answer-view/src/styles.css"]
     }
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "tests", "vite.config.ts"]
 }

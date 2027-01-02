@@ -66,6 +66,7 @@ class ProviderRegistry:
 
     async def aclose(self) -> None:
         """翻译由回答槽统一释放，避免重复关闭。"""
+        await self.index.aclose()
         for adapter in self._models.values():
             await adapter.aclose()
 

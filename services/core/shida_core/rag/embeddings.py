@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import os
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from math import hypot, isfinite
 from pathlib import Path
@@ -218,6 +220,9 @@ class CloudOpenAiEmbedding(EmbeddingAdapter):
         self._key = config.api_key
         self.masked_key = mask_secret(self._key.get_secret_value())
         self.transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._active = 0
+        self._retired = False
         self.fingerprint = Fingerprint(
             "cloud", self.endpoint, config.model, config.dimension
         )
@@ -226,16 +231,39 @@ class CloudOpenAiEmbedding(EmbeddingAdapter):
         """单条试搜与批量建库使用同一模型空间和响应校验。"""
         return (await self.embed_batch([text]))[0]
 
+    def retire(self) -> None:
+        """同步切换时禁止旧适配器继续出站。"""
+        self._retired = True
+
+    async def aclose(self) -> None:
+        """在途请求归还后再关闭连接，重复关闭安全。"""
+        self.retire()
+        if not self._active and self._client is not None:
+            client, self._client = self._client, None
+            await client.aclose()
+
+    @asynccontextmanager
+    async def _acquire(self) -> AsyncIterator[httpx.AsyncClient]:
+        """同一事件循环内首次使用时创建，计数更新前不让出控制权。"""
+        if self._retired:
+            raise RuntimeError("向量配置已关闭")
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=30, follow_redirects=False, trust_env=False, transport=self.transport
+            )
+        self._active += 1
+        try:
+            yield self._client
+        finally:
+            self._active -= 1
+            if self._retired:
+                await self.aclose()
+
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
         """限制一次外发规模；乱序响应按 index 复位，不允许错配证据。"""
         if not 1 <= len(texts) <= 16:
             raise ValueError("每批须为 1 至 16 块")
-        async with httpx.AsyncClient(
-            timeout=30,
-            follow_redirects=False,
-            trust_env=False,
-            transport=self.transport,
-        ) as client:
+        async with self._acquire() as client:
             response = await client.post(
                 self.endpoint + "/embeddings",
                 headers={

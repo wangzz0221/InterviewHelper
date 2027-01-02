@@ -114,6 +114,7 @@ class _Matrix:
     """仅缓存标识和向量，不保存片段正文或上一次请求的授权范围。"""
 
     ids: list[str]
+    version_ids: list[str]
     values: np.ndarray
 
     @classmethod
@@ -121,15 +122,17 @@ class _Matrix:
         """错误维度按零行保留，确保后续掩码与原始片段一一对应。"""
         values = np.zeros((len(rows), dimension), dtype=np.float32)
         ids = []
-        for i, (key, blob) in enumerate(rows):
+        versions = []
+        for i, (key, version, blob) in enumerate(rows):
             ids.append(key)
+            versions.append(version)
             if len(blob) == dimension * values.itemsize:
                 values[i] = np.frombuffer(blob, dtype=np.float32)
-        return cls(ids, values)
+        return cls(ids, versions, values)
 
     def top(self, allowed: set[str], vector: list[float]) -> list[tuple[str, float]]:
         """先屏蔽未授权成员再稳定排序，同分保持原成员顺序。"""
-        mask = np.fromiter((key in allowed for key in self.ids), dtype=bool)
+        mask = np.fromiter((key in allowed for key in self.version_ids), dtype=bool)
         scores = np.clip(self.values @ np.asarray(vector, dtype=np.float32), 0, 1)
         valid = np.flatnonzero(mask & (scores > 0))
         top = valid[np.argsort(-scores[valid], kind="stable")[:24]]
@@ -164,11 +167,11 @@ class Retriever:
         after = ""
         while revision == self._revision:
             batch = self.store.db.execute(
-                ("SELECT chunk_id,vector_blob FROM question_vectors "
-                 "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256"
+                ("SELECT i.chunk_id,c.version_id,i.vector_blob FROM question_vectors i JOIN chunks c USING(chunk_id) "
+                 "WHERE i.generation_id=? AND i.chunk_id>? ORDER BY i.chunk_id LIMIT 256"
                  if mode == "questions" else
-                 "SELECT chunk_id,vector_blob FROM index_members "
-                 "WHERE generation_id=? AND chunk_id>? ORDER BY chunk_id LIMIT 256"),
+                 "SELECT i.chunk_id,c.version_id,i.vector_blob FROM index_members i JOIN chunks c USING(chunk_id) "
+                 "WHERE i.generation_id=? AND i.chunk_id>? ORDER BY i.chunk_id LIMIT 256"),
                 (generation, after),
             ).fetchall()
             rows.extend(batch)
@@ -203,17 +206,23 @@ class Retriever:
         fp = adapter.fingerprint
         active = self.index.active()
         vector = []
+        versions = (
+            "FROM document_versions v CROSS JOIN documents d USING(document_id) "
+            "WHERE v.version_id IN (SELECT value FROM json_each(?)) "
+            "AND v.parse_status!='revoked' AND d.deleted=0 AND (?='local' OR d.cloud_consent=1)"
+        )
+        # 先缩小到授权版本，再逐片按复合主键探测，首个成员即可停止。
         members = (
-            "SELECT i.chunk_id FROM index_members i JOIN chunks c USING(chunk_id) "
-            + _SCOPE
-            + " AND i.generation_id=? AND (?='local' OR d.cloud_consent=1)"
+            "SELECT 1 " + versions +
+            " AND EXISTS (SELECT 1 FROM chunks c CROSS JOIN index_members i USING(chunk_id) "
+            "WHERE c.version_id=v.version_id AND i.generation_id=?)"
         )
         if (
             active
             and not (local_only and fp.mode == "cloud")
             and db.execute(
                 members + " LIMIT 1",
-                (json.dumps(sorted(allowed)), active, fp.mode),
+                (json.dumps(sorted(allowed)), fp.mode, active),
             ).fetchone()
         ):
             try:
@@ -234,14 +243,14 @@ class Retriever:
             and adapter is self.providers.embedding
         ):
             revision = self._revision
-            permitted = {
-                row[0] for row in db.execute(members, (scope, active, fp.mode))
+            allowed_versions = {
+                row[0] for row in db.execute("SELECT v.version_id " + versions, (scope, fp.mode))
             }
             matrix = await self._matrix(active, fp.mode, fp.dimension)
-            scored = await asyncio.to_thread(matrix.top, permitted, vector)
+            scored = await asyncio.to_thread(matrix.top, allowed_versions, vector)
             # 两路共用本次问题编码，不增加云端查询次数。问题向量只指向知识点首片。
             qmatrix = await self._matrix(active, "questions", fp.dimension)
-            qscored = await asyncio.to_thread(qmatrix.top, permitted, vector) if qmatrix.ids else []
+            qscored = await asyncio.to_thread(qmatrix.top, allowed_versions, vector) if qmatrix.ids else []
             # 线程运行期间可能切代、撤权，包解绑不触发索引重建，须再次收窄范围。
             if package_version_id is not None:
                 allowed.intersection_update(self.store.scope(package_version_id))
@@ -253,14 +262,19 @@ class Retriever:
         terms = fts.keywords(query)
         lexical = {}
         outline = {}
-        if terms:
+        significant = {t for t in terms if len(t) > 1 or t.isascii()}
+        # 两路均无显著词命中时才补查单字，避免空标题通道触发全库扫描。
+        for group in (significant, terms - significant):
+            if not group:
+                continue
+            expression = fts.match_expression(group)
             # SQLite BM25 越小越相关；在权限过滤后的 Top-24 内翻转并按峰值归一化。
             hits = db.execute(
                 "SELECT c.chunk_id,-bm25(chunks_fts) AS relevance FROM chunks_fts "
                 "JOIN chunks c ON c.chunk_id=chunks_fts.chunk_id "
                 + _SCOPE
                 + " AND chunks_fts MATCH ? ORDER BY relevance DESC LIMIT 24",
-                (scope, fts.match_expression(terms)),
+                (scope, expression),
             ).fetchall()
             lexical = _rank([(key, score / hits[0][1]) for key, score in hits])
             headings = db.execute(
@@ -268,9 +282,11 @@ class Retriever:
                 "JOIN chunks c ON c.chunk_id=outline_fts.chunk_id "
                 + _SCOPE
                 + " AND outline_fts MATCH ? ORDER BY relevance DESC,c.ordinal LIMIT 24",
-                (scope, fts.match_expression(terms)),
+                (scope, expression),
             ).fetchall()
             outline = _rank([(key, score / headings[0][1]) for key, score in headings])
+            if hits or headings:
+                break
         recalled = semantic.keys() | lexical.keys() | questions.keys() | outline.keys()
         rows = db.execute(
             "SELECT c.*,d.document_id,d.title,d.doc_kind,x.point_id FROM chunks c "
@@ -281,7 +297,6 @@ class Retriever:
         )
         candidates = []
         matches = {}
-        significant = {t for t in terms if len(t) > 1 or t.isascii()}
         for row in rows:
             key = row["chunk_id"]
             vr, cosine = semantic.get(key, (0, 0))

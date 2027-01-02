@@ -1,6 +1,7 @@
 /** 两路时间线按来源隔离。演示片段只存在于本地视图，不写入真实会话字幕。 */
 import type {TrackSource, TrackState, TranscriptSegment} from '@shida/contracts';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {memo, useCallback, useContext, useSyncExternalStore, useEffect, useMemo, useRef, useState} from 'react';
+import {Levels} from './useWorkbenchStream';
 import {segmentKey} from './stream';
 import type {useQuestionActions} from './useQuestionActions';
 
@@ -17,6 +18,7 @@ interface Line {
   text: string;
 }
 
+const emptySelection: Line[] = [];
 const examples: Line[] = [
   {id: 'demo-1', startMs: 3000, final: true, text: '你提到在项目里做了混合检索。'},
   {id: 'demo-2', startMs: 8000, final: true, text: '为什么不直接用纯向量检索，怎么评估效果？'},
@@ -43,8 +45,9 @@ export function useTranscriptSelection(segments: TranscriptSegment[], demoAllowe
   const showingDemo = demoAllowed && demo;
   const lines = useMemo(() => showingDemo ? examples : transcriptLines(segments, 'system'),
       [showingDemo, segments]);
-  const chosen = useMemo(() => lines.filter(line => line.final && selected.includes(line.id)),
-      [lines, selected]);
+  const keys = useMemo(() => new Set(selected), [selected]);
+  const chosen = useMemo(() => keys.size ? lines.filter(line => line.final && keys.has(line.id)) : emptySelection,
+      [lines, keys]);
 
   useEffect(() => {
     // 进入真实采集后作废演示选区，停止或重连也不把旧示例混回真实列表。
@@ -54,22 +57,23 @@ export function useTranscriptSelection(segments: TranscriptSegment[], demoAllowe
     }
   }, [demoAllowed, demo]);
 
-  function toggle(id: string) {
+  const toggle = useCallback((id: string) => {
     setSelected(previous => previous.includes(id) ?
         previous.filter(item => item !== id) : [...previous, id]);
-  }
+  }, []);
 
-  async function generate(parentQuestionId?: string, draft = ''): Promise<boolean> {
+  const generate = useCallback(async (parentQuestionId?: string, draft = ''): Promise<boolean> => {
     // 演示片段只提供文本，业务关联必须使用服务端分配的真实定稿 ID。
     const ids = chosen.flatMap(line => line.segmentId ? [line.segmentId] : []);
     const text = [...chosen.map(line => line.text), draft.trim()].filter(Boolean).join('\n');
     if (!await ask(text, ids, parentQuestionId)) return false;
     setSelected([]);
     return true;
-  }
+  }, [chosen, ask]);
 
-  return {lines, chosen, toggle, generate, clear: () => setSelected([]),
-    showingDemo, canDemo: demoAllowed && !demo, startDemo: () => setDemo(true)};
+  return useMemo(() => ({lines, keys, chosen, toggle, generate, clear: () => setSelected([]),
+    showingDemo, canDemo: demoAllowed && !demo, startDemo: () => setDemo(true)}),
+      [lines, keys, chosen, toggle, generate, showingDemo, demoAllowed, demo]);
 }
 
 export type TranscriptSelection = ReturnType<typeof useTranscriptSelection>;
@@ -84,12 +88,33 @@ interface Props {
 }
 
 /** 本人转写只读，不提供选区或生成入口。 */
-export function MicTranscript({track, segments}: {track?: TrackState; segments: TranscriptSegment[]}) {
+export const MicTranscript = memo(function MicTranscript({track, segments}: {track?: TrackState; segments: TranscriptSegment[]}) {
   const lines = useMemo(() => transcriptLines(segments, 'mic'), [segments]);
   return <TranscriptPanel track={track} lines={lines}/>;
+});
+
+const emptySubscribe = () => () => {};
+
+function Meter({system, fallback}: {system: boolean; fallback: number}) {
+  const store = useContext(Levels)?.[system ? 'system' : 'mic'];
+  const level = useSyncExternalStore(store?.subscribe ?? emptySubscribe, store?.read ?? (() => fallback));
+  return <meter aria-label={system ? '系统声电平' : '麦克风电平'} min={0} max={1} value={level}/>;
 }
 
-export function TranscriptPanel({track, lines, selection, currentQuestionId, disabled, translations}: Props) {
+/** 只传原始值，重建时间线时未修订的历史气泡仍可复用。 */
+const Bubble = memo(function Bubble({id, startMs, final, text, active, disabled, toggle, translation}:
+    Line & {active: boolean; disabled?: boolean; toggle?: (id: string) => void; translation?: string}) {
+  return <button className={active ? 'bubble sel' : 'bubble'}
+      aria-pressed={toggle ? active : undefined} data-final={final}
+      disabled={!toggle || !final || disabled} onClick={() => toggle?.(id)}>
+    <span className="row"><time>{timestamp(startMs)}</time>
+      <span className="badge">{final ? '最终' : '临时'}</span></span>
+    <span>{text}</span>
+    {toggle && final && translation && <small className="translation">{translation}</small>}
+  </button>;
+});
+
+export const TranscriptPanel = memo(function TranscriptPanel({track, lines, selection, currentQuestionId, disabled, translations}: Props) {
   const system = Boolean(selection);
   const title = system ? '面试官（系统声）' : '本人转写（麦克风）';
   const chosen = selection?.chosen ?? [];
@@ -113,8 +138,7 @@ export function TranscriptPanel({track, lines, selection, currentQuestionId, dis
     </div>
     <div className="track-status">
       <span className={track?.status === 'running' ? 'success' : ''}>{statuses[track?.status ?? 'idle']}</span>
-      <meter aria-label={system ? '系统声电平' : '麦克风电平'} min={0} max={1}
-          value={track?.level ?? 0}/>
+      <Meter system={system} fallback={track?.level ?? 0}/>
     </div>
     {track?.deviceName && <small>{track.deviceName}</small>}
     {track?.gapReason && <small className="warning">{track.gapReason}</small>}
@@ -134,18 +158,9 @@ export function TranscriptPanel({track, lines, selection, currentQuestionId, dis
       const {scrollHeight, scrollTop, clientHeight} = event.currentTarget;
       follow.current = scrollHeight - scrollTop - clientHeight < 32;
     }}>
-      {lines.map(line => {
-        const active = chosen.includes(line);
-        return <button key={line.id} className={active ? 'bubble sel' : 'bubble'}
-            aria-pressed={system ? active : undefined} data-final={line.final}
-            disabled={!system || !line.final || disabled} onClick={() => selection?.toggle(line.id)}>
-          <span className="row"><time>{timestamp(line.startMs)}</time>
-            <span className="badge">{line.final ? '最终' : '临时'}</span></span>
-          <span>{line.text}</span>
-          {system && line.final && line.segmentId && translations?.[line.segmentId] &&
-            <small className="translation">{translations[line.segmentId]}</small>}
-        </button>;
-      })}
+      {lines.map(line => <Bubble key={line.id} {...line} disabled={disabled}
+          active={line.final && Boolean(selection?.keys.has(line.id))} toggle={selection?.toggle}
+          translation={line.segmentId ? translations?.[line.segmentId] : undefined}/>)}
     </div>
   </section>;
-}
+});

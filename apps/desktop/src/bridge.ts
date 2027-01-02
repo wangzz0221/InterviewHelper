@@ -153,6 +153,10 @@ export interface ManagementApi {
       Promise<Record<string, string>>;
 }
 export interface DesktopApi extends ManagementApi {
+  exportSessions(input: {sessionIds: string[]; format: 'md'|'json'}):
+      Promise<{exported: number; canceled: boolean}>;
+  copySessionMarkdown(sessionId: string):
+      Promise<{copied: boolean; truncated?: boolean; charCount: number}>;
   copyText(text: string): Promise<void>;
   visionStatus(): Promise<LlmProviderStatus & {sharedKey?: boolean}>;
   saveVisionConfig(input: LlmInput): Promise<LlmProviderStatus>;

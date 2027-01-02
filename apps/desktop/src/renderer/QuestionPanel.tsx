@@ -6,15 +6,15 @@ import {CircleStop, MessageSquareText, Pencil, Pin, RefreshCw, Send, Sparkles} f
 import type {WindowState} from '../bridge';
 import {languages} from './CaptureBar';
 import {StealthSelect} from './StealthSelect';
-import {useEffect, useRef, useState} from 'react';
+import {memo, useEffect, useRef, useState} from 'react';
 import type {useQuestionActions} from './useQuestionActions';
 import type {TranscriptSelection} from './TranscriptPanel';
 
 interface Props {
   state: WindowState;
-  session: Snapshot;
+  session: Pick<Snapshot, 'questions'|'sessionId'|'packageId'|'triggerMode'|'candidates'>;
   current?: Question;
-  selection: TranscriptSelection;
+  selection: Pick<TranscriptSelection, 'chosen'|'generate'>;
   actions: ReturnType<typeof useQuestionActions>;
   error: string;
 }
@@ -64,7 +64,7 @@ const modeHints = {
 };
 
 /** 通过快照展示回答版本和对应证据，不根据本地选中的资料猜测入模内容。 */
-export function QuestionPanel({state, session, actions, current, selection, error}: Props) {
+export const QuestionPanel = memo(function QuestionPanel({state, session, actions, current, selection, error}: Props) {
   const [draft, setDraft] = useState('');
   const {selected, pinned, choose, edit, setEdit, busy, blocked, failure, send} = actions;
   const {questions, sessionId} = session;
@@ -217,4 +217,4 @@ export function QuestionPanel({state, session, actions, current, selection, erro
           <Send/>发送</button></div>
     </div>
   </section>;
-}
+});
