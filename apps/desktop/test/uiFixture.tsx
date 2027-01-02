@@ -111,6 +111,7 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
     previewIndexRebuild: vi.fn(), rebuildIndex: vi.fn(), cancelIndexRebuild: vi.fn(), searchLibrary: vi.fn(),
     indexProgress: vi.fn().mockResolvedValue({generationId: null, status: 'idle', force: false,
       totalChunks: 0, processedChunks: 0, reusedChunks: 0, computedChunks: 0}),
+    extractPackage: vi.fn(),
     listPackages: vi.fn(async () => []), getPackage: vi.fn(), createPackage: vi.fn(), updatePackage: vi.fn(),
     duplicatePackage: vi.fn(), deletePackage: vi.fn(), analyzePackage: vi.fn(),
     getPrompts: vi.fn(async () => ({globalPref: '', scenarioTemplate: '', outputLanguage: 'zh-CN' as const,

@@ -248,6 +248,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('library:rebuild', api.rebuildIndex);
   handle('library:cancel', api.cancelIndexRebuild);
   handle('library:search', api.searchLibrary);
+  handle('packages:extract', api.extractPackage);
   handle('packages:list', api.listPackages);
   handle('packages:get', api.getPackage);
   handle('packages:create', api.createPackage);

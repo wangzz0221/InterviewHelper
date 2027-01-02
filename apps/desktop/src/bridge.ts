@@ -114,6 +114,17 @@ export interface IndexPreview {
   estimatedChunks: number;
   warning: string;
 }
+export interface ExtractedPackageDraft {
+  company: string;
+  role: string;
+  level: string;
+  suggestedName: string;
+  jdSummary: string;
+  cleanJd: string;
+  codeLanguage: string;
+  suggestedTerms: NonNullable<InterviewPackage['glossary']>;
+}
+
 export type PackageDraft = Omit<InterviewPackage, 'packageId'|'revision'|'versionId'|'updatedAt'>;
 export type DocumentDetail = DocumentSummary & {chunks: DocumentChunk[]; reading?: ReadingView};
 
@@ -150,6 +161,9 @@ export interface ManagementApi {
   indexProgress(): Promise<IndexProgress>;
   cancelIndexRebuild(): Promise<EmbeddingProviderStatus>;
   searchLibrary(input: {query: string; packageId?: string; documentVersionIds?: string[]}): Promise<Citation[]>;
+  extractPackage(input: {text?: string; images?: Array<{
+    mimeType: 'image/jpeg'|'image/png'|'image/webp'; dataBase64: string;
+  }>}): Promise<ExtractedPackageDraft>;
   listPackages(): Promise<InterviewPackage[]>;
   getPackage(id: string): Promise<InterviewPackage>;
   createPackage(input: Partial<PackageDraft>): Promise<InterviewPackage>;

@@ -2,6 +2,7 @@
 import type {DocumentSummary, InterviewPackage, ProjectCard, SelfIntroDrafts} from '@shida/contracts';
 import {useState} from 'react';
 import {glossaryPresets, parseGlossaryInput, suggestTermSpelling} from '../glossaryPresets';
+import {PackageImport} from './PackageImport';
 import {languages} from './CaptureBar';
 import {kinds, ModeSelect} from './InterviewFields';
 import {StealthSelect} from './StealthSelect';
@@ -105,6 +106,7 @@ function Preferences({pkg, patch}: EditorProps) {
 export function PackageEditor({pkg, patch, docs}: EditorProps & {docs: DocumentSummary[]}) {
   const linked = pkg.documentVersionIds;
   return <>
+    <PackageImport key={'import-' + pkg.packageId} {...{pkg, patch}}/>
     <div className="fields pack-identity">
       {(['name', 'company', 'role'] as const).map((key, i) =>
         <label key={key}>{['包名称', '公司', '岗位'][i]}
@@ -112,6 +114,8 @@ export function PackageEditor({pkg, patch, docs}: EditorProps & {docs: DocumentS
     </div>
     <label>原始 JD<textarea rows={3} value={pkg.rawJd} placeholder="粘贴岗位职责和招聘要求"
         onChange={e => patch({rawJd: e.target.value})}/></label>
+    <label>精简岗位画像<textarea rows={3} maxLength={2000} value={pkg.jdSummary ?? ''}
+        onChange={e => patch({jdSummary: e.target.value})}/></label>
     <Glossary key={pkg.packageId} {...{pkg, patch}}/>
     <div className="pack-docs">
       <strong>关联资料</strong> <small>只检索勾选的资料 · 已选 {docs.filter(d =>

@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from pydantic import Field, ValidationError
 
 from shida_core import models as m
+from shida_core.packages.extractor import PackageExtractRequest, extract_package
 from shida_core.prompts import layers
 from shida_core.providers.registry import Capability
 from shida_core.providers.openai_llm import GenerationError, LlmConfig
@@ -375,6 +376,12 @@ def mount_management(app: FastAPI) -> None:
     async def create(request: Request) -> dict:
         """新通用包默认全自动。"""
         return core().packages.save(await _body(request, m.PackageDraft)).wire()
+
+    @app.post("/v1/packages/extract")
+    async def extract(request: Request) -> dict:
+        """仅返回预览，不生成持久化回执。"""
+        draft = await extract_package(await _body(request, PackageExtractRequest), core().providers)
+        return draft.wire()
 
     @app.get("/v1/packages/{package_id}")
     async def package(package_id: str) -> dict:

@@ -49,6 +49,8 @@ class _Guard:
             return
         path = scope["path"]
         limit = 1 << 20
+        if path == "/v1/packages/extract":
+            limit = 16 << 20
         if path == "/v1/library/documents" and scope["method"] == "POST":
             limit = 64 << 20
         elif path == "/v1/visual-submissions":

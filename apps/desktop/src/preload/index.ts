@@ -63,6 +63,7 @@ const api: DesktopApi = {
   rebuildIndex: input => ipcRenderer.invoke('library:rebuild', input),
   cancelIndexRebuild: () => ipcRenderer.invoke('library:cancel'),
   searchLibrary: input => ipcRenderer.invoke('library:search', input),
+  extractPackage: input => ipcRenderer.invoke('packages:extract', input),
   listPackages: () => ipcRenderer.invoke('packages:list'),
   getPackage: input => ipcRenderer.invoke('packages:get', input),
   createPackage: input => ipcRenderer.invoke('packages:create', input),

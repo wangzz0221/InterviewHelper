@@ -36,7 +36,7 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
     'organizeDocument', 'structureAction', 'saveHotkeys', 'resetHotkeys', 'onHotkeys',
     'getGlobalSelfIntro', 'saveGlobalSelfIntro', 'getSessionIntro',
     'revokeDocument', 'deleteDocument', 'previewIndexRebuild', 'rebuildIndex', 'cancelIndexRebuild',
-    'indexProgress',
+    'indexProgress', 'extractPackage',
     'searchLibrary', 'listPackages', 'getPackage', 'createPackage', 'updatePackage', 'duplicatePackage',
     'deletePackage', 'analyzePackage', 'getPrompts', 'savePrompts', 'previewPrompts',
   ].sort());

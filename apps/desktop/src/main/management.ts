@@ -1,7 +1,7 @@
 /** 管理接口仅向回环 Core 发送固定请求；对话框负责选择，沙箱不能指定源文件。 */
 import {open} from 'node:fs/promises';
 import {basename, extname} from 'node:path';
-import type {ImportMeta, ManagementApi} from '../bridge';
+import type {ExtractedPackageDraft, ImportMeta, ManagementApi} from '../bridge';
 import {CredentialError, publicEmbedding, validSecret} from './credentialVault';
 
 type Request = <T>(path: string, body?: object, method?: string) => Promise<T>;
@@ -109,6 +109,24 @@ export function resources(request: Request): Resources {
     cancelIndexRebuild: async () => publicEmbedding(await request('/library/index/cancel', {})),
     searchLibrary: ({query, packageId, documentVersionIds}) =>
       request('/library/search', {query, packageId, documentVersionIds}),
+    extractPackage: async ({text = '', images = []}) => {
+      if (typeof text !== 'string' || !Array.isArray(images) || images.length > 4 ||
+          images.some(i => !['image/jpeg', 'image/png', 'image/webp'].includes(i.mimeType) ||
+            typeof i.dataBase64 !== 'string') ||
+          images.reduce((size, i) => size + i.dataBase64.length, 0) > 12 << 20) {
+        throw new Error('岗位图文无效或过大');
+      }
+      if (!images.length) return request<ExtractedPackageDraft>(packages + '/extract', {text});
+      const {nativeImage} = await import('electron');
+      const batch = images.map(({dataBase64, mimeType}) => {
+        const image = nativeImage.createFromBuffer(Buffer.from(dataBase64, 'base64'));
+        const {width, height} = image.getSize();
+        if (image.isEmpty() || Math.max(width, height) > 1600) throw new Error('截图无效或过大');
+        return {width, height, mimeType: 'image/jpeg',
+          dataBase64: mimeType === 'image/jpeg' ? dataBase64 : image.toJPEG(88).toString('base64')};
+      });
+      return request<ExtractedPackageDraft>(packages + '/extract', {text, images: batch});
+    },
     listPackages: () => request(packages),
     getPackage: id => request(resource(packages, id)),
     createPackage: input => request(packages, input),
