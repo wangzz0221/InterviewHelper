@@ -129,6 +129,11 @@ export type PackageDraft = Omit<InterviewPackage, 'packageId'|'revision'|'versio
 export type DocumentDetail = DocumentSummary & {chunks: DocumentChunk[]; reading?: ReadingView};
 
 /** 单参数白名单便于主进程和预加载器共享类型，杜绝通用 URL、路径或 IPC 调用。 */
+export interface AnswerRules {
+  rules: string;
+  defaultRules: string;
+  isDefault: boolean;
+}
 export interface ManagementApi {
   deleteSessions(sessionIds: string[]): Promise<{deleted: number}>;
   probeAsr(): Promise<{ok: boolean; message: string}>;
@@ -175,6 +180,8 @@ export interface ManagementApi {
         {analysisSource: 'failed'; analysisError: string}>;
   getGlobalSelfIntro(): Promise<{selfIntro: string}>;
   saveGlobalSelfIntro(selfIntro: string): Promise<{selfIntro: string}>;
+  getAnswerRules(): Promise<AnswerRules>;
+  saveAnswerRules(input: {rules?: string; reset?: boolean}): Promise<AnswerRules>;
   getSessionIntro(sessionId: string): Promise<{text: string; source: 'package'|'global'|'none'}>;
   getPrompts(): Promise<PromptLayers>;
   savePrompts(input: PromptLayers): Promise<PromptLayers>;

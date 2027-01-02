@@ -137,6 +137,8 @@ export function resources(request: Request): Resources {
       request(resource(packages, packageId) + '/analyze', {useLlm, includeSource: true}),
     getGlobalSelfIntro: () => request('/profile/self-intro'),
     saveGlobalSelfIntro: selfIntro => request('/profile/self-intro', {selfIntro}, 'PUT'),
+    getAnswerRules: () => request('/profile/answer-rules'),
+    saveAnswerRules: input => request('/profile/answer-rules', input, 'PUT'),
     getSessionIntro: id => request(resource('/sessions', id) + '/intro'),
     getPrompts: () => request('/prompts'),
     savePrompts: input => request('/prompts', input, 'PUT'),

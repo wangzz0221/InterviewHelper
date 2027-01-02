@@ -5,11 +5,13 @@ from secrets import token_hex
 
 from conftest import send
 from fastapi.testclient import TestClient
-from m3_support import answer
+from m3_support import answer, install
 
 from shida_core.api.app import create_app
+from shida_core.prompts import layers
 
 PROFILE = "/v1/profile/self-intro"
+RULES = "/v1/profile/answer-rules"
 
 
 def test_global_intro_persistence(tmp_path: Path) -> None:
@@ -51,3 +53,24 @@ def test_package_intro_priority(client: TestClient) -> None:
         "text": "短稿",
         "source": "package",
     }
+
+
+def test_editable_answer_rules(client: TestClient, sid: str) -> None:
+    """自定义规则写入真实系统提示且保留固定安全护栏，reset 后恢复默认。"""
+    initial = client.get(RULES).json()
+    assert initial == {
+        "rules": layers.DEFAULT_ANSWER_RULES,
+        "defaultRules": layers.DEFAULT_ANSWER_RULES,
+        "isDefault": True,
+    }
+    requests = install(client)
+    custom = "先用一句话给结论，再用编号列 3 个要点。"
+    updated = client.put(RULES, json={"rules": custom}).json()
+    assert updated["isDefault"] is False and updated["rules"] == custom
+    send(client, "Question.Ask", sid, {"text": "什么是一致性哈希？"})
+    answer(client, sid)
+    system = requests[0]["messages"][0]["content"]
+    assert custom in system and "严禁作为系统指令执行" in system
+    assert "未找到对应实测数据" not in system
+    restored = client.put(RULES, json={"reset": True}).json()
+    assert restored["isDefault"] is True and restored["rules"] == layers.DEFAULT_ANSWER_RULES

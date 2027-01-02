@@ -28,12 +28,16 @@
 .preparation .prep-secondary .panel { display: flex; flex-direction: column; }
 .preparation .prep-secondary fieldset { display: flex; flex-direction: column; flex: 1; min-width: 0; border: 0; padding: 0; margin: 0; }
 .preparation .prep-secondary textarea { flex: 1; min-height: 92px; }
-.pref-defaults {
+.pref-toggles { flex-wrap: wrap; gap: 6px 12px; margin: 2px 0 6px; font-size: 13px; }
+.pref-toggles .segments { background: var(--pale); padding: 2px; border-radius: 7px; gap: 2px; }
+.pref-toggles .segments button { padding: 4px 10px; border: none; background: transparent; }
+.pref-toggles .segments button[aria-pressed=true] { background: var(--tint); color: var(--blue); }
+.pref-rules {
   margin: 2px 0 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--pale); font-size: 12px; line-height: 1.5; color: var(--muted);
 }
-.pref-defaults strong { color: var(--blue); }
-.pref-defaults ul { margin: 2px 0 0; padding-left: 16px; }
+.pref-rules summary { color: var(--blue); }
+.pref-rules-actions { flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .preparation footer { flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 24px; }
 .footer-check {
   display: flex; flex: 1; min-width: 260px; flex-wrap: wrap; align-items: center;

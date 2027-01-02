@@ -258,6 +258,8 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('packages:analyze', api.analyzePackage);
   handle('profile:get', api.getGlobalSelfIntro);
   handle('profile:save', api.saveGlobalSelfIntro);
+  handle('profile:getAnswerRules', api.getAnswerRules);
+  handle('profile:saveAnswerRules', api.saveAnswerRules);
   handle('profile:session', api.getSessionIntro);
   handle('prompts:get', api.getPrompts);
   handle('prompts:save', api.savePrompts);

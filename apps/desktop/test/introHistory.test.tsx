@@ -81,14 +81,25 @@ it('首页按面试包名筛选，行内仅保留详情和删除，勾选后仍�
   expect(screen.getByText('批量导出 JSON（1）')).toBeTruthy();
 });
 
-it('面试准备页隐藏模型显示、展示系统默认回答规则并将预检结果放入底栏', async () => {
+it('面试准备页隐藏模型显示、支持编辑默认回答规则并将预检结果放入底栏', async () => {
   fixture();
+  const api = window.shida;
   fireEvent.click(await screen.findByText('去面试准备'));
-  await screen.findByText('系统默认规则（留空即生效）');
-  expect(screen.getByText('默认中文作答')).toBeTruthy();
-  expect(screen.getByText('先给 80–160 字口语化短答结论再展开')).toBeTruthy();
+  await screen.findByText(/系统默认规则（默认生效/);
+  expect(screen.getByRole('button', {name: '中文作答'}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByLabelText<HTMLInputElement>(/先给 80–160 字口语化短答结论/).checked).toBe(true);
   expect(screen.queryByText(/视觉模型：/)).toBeNull();
   expect(screen.queryByText(/回答模型：/)).toBeNull();
+  fireEvent.click(screen.getByText(/系统默认规则（默认生效/));
+  fireEvent.change(screen.getByLabelText('系统默认规则'), {target: {value: '自定义规则'}});
+  const prefCard = within(screen.getByRole('article', {name: '回答偏好'}));
+  fireEvent.click(prefCard.getByRole('button', {name: '保存'}));
+  await screen.findByText('回答偏好已保存');
+  expect(api.saveAnswerRules).toHaveBeenCalledWith({rules: '自定义规则'});
+  await screen.findByText(/系统默认规则（已自定义/);
+  fireEvent.click(prefCard.getByRole('button', {name: '恢复默认规则'}));
+  await screen.findByText('已恢复系统默认规则');
+  expect(api.saveAnswerRules).toHaveBeenLastCalledWith({reset: true});
   const footer = within(screen.getByRole('contentinfo'));
   expect(footer.getByText('预检结果')).toBeTruthy();
   expect(footer.getByText('仅文字练习')).toBeTruthy();

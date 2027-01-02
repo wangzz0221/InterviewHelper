@@ -34,7 +34,7 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
     'saveEmbeddingConfig', 'clearEmbeddingConfig', 'pickLocalDir', 'listDocuments',
     'importTextDocument', 'pickAndImportDocument', 'getDocumentDetail', 'setDocumentConsent',
     'organizeDocument', 'structureAction', 'saveHotkeys', 'resetHotkeys', 'onHotkeys',
-    'getGlobalSelfIntro', 'saveGlobalSelfIntro', 'getSessionIntro',
+    'getGlobalSelfIntro', 'saveGlobalSelfIntro', 'getAnswerRules', 'saveAnswerRules', 'getSessionIntro',
     'revokeDocument', 'deleteDocument', 'previewIndexRebuild', 'rebuildIndex', 'cancelIndexRebuild',
     'indexProgress', 'extractPackage',
     'searchLibrary', 'listPackages', 'getPackage', 'createPackage', 'updatePackage', 'duplicatePackage',

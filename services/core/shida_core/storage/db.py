@@ -393,11 +393,17 @@ class SQLiteWriter:
             self.db.execute("PRAGMA foreign_keys=ON")
             self._migrate()
             with self.transaction():
-                # 兼容已迁移至 v6 的数据库，个人稿独立于会话和面试包版本。
+                # 兼容已迁移至 v6 的数据库，个人稿与默认规则独立于会话和面试包版本。
                 self.db.execute(
                     "CREATE TABLE IF NOT EXISTS user_profile("
-                    "id INTEGER PRIMARY KEY CHECK(id=1), self_intro TEXT NOT NULL DEFAULT '')"
+                    "id INTEGER PRIMARY KEY CHECK(id=1), self_intro TEXT NOT NULL DEFAULT '', "
+                    "answer_rules TEXT)"
                 )
+                profile_columns = {
+                    row["name"] for row in self.db.execute("PRAGMA table_info(user_profile)")
+                }
+                if "answer_rules" not in profile_columns:
+                    self.db.execute("ALTER TABLE user_profile ADD COLUMN answer_rules TEXT")
                 self._recover(epoch)
         except BaseException:
             self.db.close()
@@ -414,6 +420,19 @@ class SQLiteWriter:
             "INSERT INTO user_profile(id, self_intro) VALUES(1, ?) "
             "ON CONFLICT(id) DO UPDATE SET self_intro=excluded.self_intro",
             (text,),
+        )
+
+    def answer_rules(self) -> str | None:
+        """返回用户自定义默认规则；未自定义或已恢复默认时返回 None。"""
+        row = self.db.execute("SELECT answer_rules FROM user_profile WHERE id=1").fetchone()
+        return row["answer_rules"] if row and row["answer_rules"] is not None else None
+
+    def set_answer_rules(self, rules: str | None) -> None:
+        """保存自定义默认规则，传 None 表示恢复系统默认。"""
+        self.db.execute(
+            "INSERT INTO user_profile(id, answer_rules) VALUES(1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET answer_rules=excluded.answer_rules",
+            (rules,),
         )
 
     def _migrate(self) -> None:

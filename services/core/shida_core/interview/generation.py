@@ -207,6 +207,7 @@ class AnswerEngine:
                 request = layers.messages(
                     text, snapshot, hits, package, parent,
                     conversation=recent_conversation(db, sid, task.question_id),
+                    answer_rules=self.store.answer_rules(),
                 )
                 async with aclosing(llm.stream(request)) as stream:
                     async for delta in stream:

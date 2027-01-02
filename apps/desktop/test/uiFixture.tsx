@@ -129,6 +129,11 @@ export function fixture(live?: Snapshot, records: Snapshot[] = [], rejectSystem 
     resetHotkeys: async () => [],
     getGlobalSelfIntro: async () => ({selfIntro: ''}),
     saveGlobalSelfIntro: async selfIntro => ({selfIntro}),
+    getAnswerRules: vi.fn(async () => ({rules: '默认回答规则', defaultRules: '默认回答规则', isDefault: true})),
+    saveAnswerRules: vi.fn(async ({rules, reset}: {rules?: string; reset?: boolean}) =>
+      reset || rules === undefined ?
+        {rules: '默认回答规则', defaultRules: '默认回答规则', isDefault: true} :
+        {rules, defaultRules: '默认回答规则', isDefault: false}),
     getSessionIntro: async () => ({text: '', source: 'none'}),
     onRuntime: () => () => {},
     onWindow: vi.fn((callback: (next: WindowState) => void) => { changed = callback; return () => {}; }),

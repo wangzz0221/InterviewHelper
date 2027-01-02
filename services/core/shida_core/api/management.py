@@ -26,6 +26,13 @@ class SelfIntro(m.WireModel):
     self_intro: str
 
 
+class AnswerRulesUpdate(m.WireModel):
+    """用户自定义默认回答规则；reset 为真或 rules 为空时恢复系统默认。"""
+
+    rules: str | None = Field(default=None, max_length=4000)
+    reset: bool = False
+
+
 class DeleteHistory(m.WireModel):
     """只接受具体会话号，不接受筛选条件、通配符或隐含的全部删除。"""
 
@@ -116,6 +123,28 @@ def mount_management(app: FastAPI) -> None:
         data = await _body(request, SelfIntro)
         core().store.set_self_intro(data.self_intro)
         return {"selfIntro": data.self_intro}
+
+    def _answer_rules_payload() -> dict[str, object]:
+        """返回当前生效规则、系统默认原文及是否处于默认状态。"""
+        custom = core().store.answer_rules()
+        return {
+            "rules": custom if custom is not None else layers.DEFAULT_ANSWER_RULES,
+            "defaultRules": layers.DEFAULT_ANSWER_RULES,
+            "isDefault": custom is None,
+        }
+
+    @app.get("/v1/profile/answer-rules")
+    async def get_answer_rules() -> dict[str, object]:
+        """读取可编辑默认回答规则，不暴露固定安全护栏修改入口。"""
+        return _answer_rules_payload()
+
+    @app.put("/v1/profile/answer-rules")
+    async def save_answer_rules(request: Request) -> dict[str, object]:
+        """保存用户自定义默认回答规则，或按 reset 恢复系统默认。"""
+        data = await _body(request, AnswerRulesUpdate)
+        target = None if data.reset or data.rules is None else data.rules
+        core().store.set_answer_rules(target)
+        return _answer_rules_payload()
 
     @app.post("/v1/history/delete")
     async def delete_history(request: Request) -> dict:

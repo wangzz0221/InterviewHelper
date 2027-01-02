@@ -273,17 +273,16 @@ it('设置页凭据只回填掩码，回答偏好仅保留单框并关闭隐藏�
   await screen.findByLabelText('全局偏好');
   expect(screen.queryByLabelText('场景')).toBeNull();
   const prefCard = within(screen.getByRole('article', {name: '回答偏好'}));
-  expect(prefCard.queryAllByRole('textbox')).toHaveLength(1);
-  expect(screen.queryByText(/先给口语化短答结论/)).toBeNull();
-  expect(screen.queryByText(/回答语言/)).toBeNull();
   expect(screen.queryByText(/场景模板|岗位模拟/)).toBeNull();
+  fireEvent.click(prefCard.getByRole('button', {name: '英文作答'}));
+  fireEvent.click(prefCard.getByLabelText(/先给 80–160 字口语化短答结论/));
   change('全局偏好', '口语自然，不超过 150 字');
   fireEvent.click(prefCard.getByText('保存'));
   await screen.findByText('回答偏好已保存');
   expect(api.savePrompts).toHaveBeenCalledWith({
     globalPref: '口语自然，不超过 150 字',
     scenarioTemplate: '',
-    outputLanguage: 'zh-CN',
+    outputLanguage: 'en-US',
     shortSummaryFirst: false,
   });
 });
