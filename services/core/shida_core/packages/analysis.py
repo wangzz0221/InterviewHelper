@@ -7,11 +7,12 @@ from shida_core.providers.openai_llm import GenerationError
 
 INSTRUCTIONS = """
 本轮任务是解析岗位，不要以候选人身份回答。只返回一个 JSON 对象，禁止 Markdown。
-根据 JD 挑出 3 到 6 个最有区分度的考点，给出具体面试问题和简短的练习思路。
+根据 JD 挑出 3 到 6 个最有区分度的考点，给出具体面试问题和有深度的练习思路。
 每条包含 requirement（岗位要求）、question（面试追问）、referenceAnswer（练习思路，
-限 150 字，缺少个人证据时仅给答题框架）。不添加虚构经历、业绩或数字。
+限 200 字，须包含核心技术要点、Trade-off 与典型落地场景，缺少个人证据时给可套用的工程答题框架）。
+不添加虚构经历、业绩或数字。
 格式示例 {"items":[{"requirement":"缓存一致性","question":"如何处理双写失败？",
-"referenceAnswer":"先说明一致性要求，再讨论重试和补偿的边界。"}]}
+"referenceAnswer":"先说明最终一致与强一致取舍，再讲先更库后删缓存、延迟双删或 Binlog 异步重试的适用场景与补偿边界。"}]}
 """
 
 

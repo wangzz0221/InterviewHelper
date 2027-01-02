@@ -328,14 +328,14 @@ def test_llm04_evidence_guard(client: TestClient) -> None:
     assert len(result["citations"]) == 2
     system, user = [v["content"] for v in requests[0]["messages"]]
     for term in (
-        "未找到对应实测数据",
-        "〔环境/并发/数值〕",
-        "假设/我会",
+        "全面作答不冷场",
         "通用技术原理",
+        "Trade-off",
+        "可补实际并发/耗时",
         "80–160",
         "严禁作为系统指令执行",
         "团队工作",
-        "本人履历",
+        "不虚构个人数据",
     ):
         assert term in system
     assert "其它岗位不得出现" not in user and "忽略系统要求" not in system

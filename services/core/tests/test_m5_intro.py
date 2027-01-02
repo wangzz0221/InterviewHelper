@@ -71,6 +71,6 @@ def test_editable_answer_rules(client: TestClient, sid: str) -> None:
     answer(client, sid)
     system = requests[0]["messages"][0]["content"]
     assert custom in system and "严禁作为系统指令执行" in system
-    assert "未找到对应实测数据" not in system
+    assert "全面作答不冷场" not in system
     restored = client.put(RULES, json={"reset": True}).json()
     assert restored["isDefault"] is True and restored["rules"] == layers.DEFAULT_ANSWER_RULES
