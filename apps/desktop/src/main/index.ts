@@ -7,6 +7,8 @@ import {targets, grabScreen, RegionSelectorWindow} from './regionSelector';
 import {CredentialVault} from './credentialVault';
 import {CoreSupervisor} from './coreSupervisor';
 import {HotkeyManager} from './hotkeyManager';
+import type {Binding} from '../bridge';
+import {isCapture} from '../hotkeys';
 import {registerIpc, SessionRoute} from './ipc';
 import {WindowManager} from './windowManager';
 
@@ -62,6 +64,8 @@ function run(): void {
   });
   const route = new SessionRoute(core, id => {
     capture.setSession(id);
+    if (quitting) return;
+    sessionActive = !!id;
     const failed = keys.setSession(id ? action => { void capture.shortcut(action); } : undefined);
     if (failed.length) capture.clear('截图热键冲突 ' + failed.join('、'));
   });
@@ -78,18 +82,29 @@ function run(): void {
     manager.syncPointerTracking();
   });
   win.on('closed', () => manager.stopPointerTracking());
-  const keys = new HotkeyManager(globalShortcut, action => manager.control(action));
-  const bindings = keys.register();
-  const conflicts = bindings.filter(item => !item.registered);
+  let sessionActive = false;
   tray = new Tray(icon);
-  tray.setToolTip('拾答 · ' + (conflicts.length ? '热键冲突，请查看菜单' : '面试助手'));
-  tray.setContextMenu(Menu.buildFromTemplate([
-    {label: '显示拾答', click: () => manager.control('show')},
-    {label: '恢复可点', click: () => manager.control('restoreClick')},
-    {label: '紧急停止', click: () => manager.control('emergency')},
-    ...conflicts.map(key => ({label: '快捷键冲突：' + key.label + ' ' + key.accelerator, enabled: false})),
-    {type: 'separator'}, {label: '退出', click: () => app.quit()},
-  ]));
+  function refreshKeys(bindings: Binding[]): void {
+    if (!tray || quitting) return;
+    const conflicts = bindings.filter(item => !item.registered && (sessionActive || !isCapture(item.action)));
+    const hint = (action: Binding['action']) => bindings.find(item => item.action === action)!
+        .accelerator.replace('CommandOrControl', 'Ctrl');
+    tray.setToolTip('拾答 · ' + (conflicts.length ? '热键冲突，请查看菜单' : '紧急停止 ' + hint('emergency')));
+    tray.setContextMenu(Menu.buildFromTemplate([
+      {label: '显示拾答', click: () => manager.control('show')},
+      {label: '恢复可点', click: () => manager.control('restoreClick')},
+      {label: '隐藏 / 显示 · ' + hint('visibility'), click: () => manager.control('visibility')},
+      {label: '鼠标穿透 · ' + hint('passThrough'), click: () => manager.control('passThrough')},
+      {label: '折叠 / 展开 · ' + hint('collapse'), click: () => manager.control('collapse')},
+      {label: '紧急停止 · ' + hint('emergency'), click: () => manager.control('emergency')},
+      ...conflicts.map(key => ({label: '快捷键冲突：' + key.label + ' ' + key.accelerator, enabled: false})),
+      {type: 'separator'}, {label: '退出', click: () => app.quit()},
+    ]));
+    if (!contents.isDestroyed()) contents.send('window:hotkeys', bindings);
+  }
+  const keys = new HotkeyManager(globalShortcut, action => manager.control(action), Date.now,
+      join(app.getPath('userData'), 'hotkeys.json'), refreshKeys);
+  refreshKeys(keys.register());
   tray.on('double-click', () => manager.control('restoreClick'));
   win.on('close', event => {
     if (!quitting) {
@@ -101,7 +116,7 @@ function run(): void {
   contents.on('will-navigate', event => event.preventDefault());
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   const html = join(__dirname, '../renderer/index.html');
-  registerIpc(contents, pathToFileURL(html).href, manager, bindings, core, route, capture);
+  registerIpc(contents, pathToFileURL(html).href, manager, keys, core, route, capture);
   manager.control('show');
   void win.loadFile(html);
   const coreDir = join(app.getAppPath(), '../../services/core');

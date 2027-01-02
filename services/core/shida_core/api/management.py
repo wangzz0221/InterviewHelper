@@ -19,6 +19,12 @@ from shida_core.storage.history import delete_sessions
 T = TypeVar("T", bound=m.WireModel)
 
 
+class SelfIntro(m.WireModel):
+    """仅沿用传输层请求体保护，不套用问题或限时专稿的长度约束。"""
+
+    self_intro: str
+
+
 class DeleteHistory(m.WireModel):
     """只接受具体会话号，不接受筛选条件、通配符或隐含的全部删除。"""
 
@@ -97,6 +103,18 @@ def mount_management(app: FastAPI) -> None:
     def core() -> SessionCoordinator:
         """延迟到生命周期启动后再访问单写者。"""
         return app.state.core
+
+    @app.get("/v1/profile/self-intro")
+    async def get_self_intro() -> dict[str, str]:
+        """读取全局自我介绍，不包含任何包专属稿。"""
+        return {"selfIntro": core().store.self_intro()}
+
+    @app.put("/v1/profile/self-intro")
+    async def save_self_intro(request: Request) -> dict[str, str]:
+        """允许保存空串以清除全局稿。"""
+        data = await _body(request, SelfIntro)
+        core().store.set_self_intro(data.self_intro)
+        return {"selfIntro": data.self_intro}
 
     @app.post("/v1/history/delete")
     async def delete_history(request: Request) -> dict:

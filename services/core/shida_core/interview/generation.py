@@ -117,7 +117,8 @@ class AnswerEngine:
         parent = parent_text(db, sid, row["parent_question_id"])
         snapshot = json.loads(row["prompt_snapshot"])
         draft = (
-            layers.introduction(text, package) if row["kind"] == "intro" else ""
+            layers.introduction(text, package, self.store.self_intro())
+            if row["kind"] == "intro" else ""
         )
         status = m.TerminalStatus.COMPLETED
         error = None

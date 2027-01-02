@@ -155,7 +155,8 @@ describe('单业务窗口', () => {
       unregister: vi.fn(),
     };
     const hotkeys = new HotkeyManager(keys, dispatch, () => time);
-    expect(hotkeys.register().map(key => key.registered)).toEqual([true, false, true, false]);
+    expect(hotkeys.register().map(key => key.registered)).toEqual(
+        [true, false, true, false, false, false, false, false, false]);
     const hide = callbacks.get('CommandOrControl+Shift+H')!;
     for (; time < 3000; time += 50) hide();
     expect(dispatch).toHaveBeenCalledExactlyOnceWith('visibility');

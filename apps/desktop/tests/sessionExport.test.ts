@@ -103,7 +103,7 @@ function setup() {
   const contents = {mainFrame: {url}} as unknown as WebContents;
   const core = new CoreSupervisor(() => {});
   const snapshot = vi.spyOn(core, 'snapshot').mockResolvedValue(fixture());
-  registerIpc(contents, url, {} as WindowManager, [], core, new SessionRoute(core));
+  registerIpc(contents, url, {} as WindowManager, undefined, core, new SessionRoute(core));
   const handlers = new Map<string, (event: unknown, value: unknown) => Promise<unknown>>(
       electron.ipcMain.handle.mock.calls.map(([name, handler]) => [name, handler]));
   const event = {sender: contents, senderFrame: contents.mainFrame};

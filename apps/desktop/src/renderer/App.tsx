@@ -6,6 +6,8 @@ import {
 import {useEffect, useRef, useState} from 'react';
 import type {RuntimeInfo, SessionInfo, Snapshot} from '@shida/contracts';
 import type {Binding, WindowState} from '../bridge';
+import {HotkeyContext, keyLabel} from './HotkeyEditor';
+import {isCapture} from '../hotkeys';
 import {AppearanceControls, AppearanceRoot, PassThroughControl, WindowBar} from './Appearance';
 import {LibraryPage} from './LibraryPage';
 import {PackagesPage, type PackageGuard} from './PackagesPage';
@@ -74,8 +76,9 @@ export function App() {
     });
     void api.windowState().then(update);
     void api.hotkeys().then(setKeys);
+    const offKeys = api.onHotkeys(setKeys);
     void api.runtime().then(setRuntime);
-    return () => { offWindow(); offRuntime(); };
+    return () => { offWindow(); offKeys(); offRuntime(); };
   }, [api]);
 
   const epoch = runtime?.serviceEpoch;
@@ -126,7 +129,7 @@ export function App() {
   }
 
   if (!state) return null;
-  const conflict = keys.filter(key => !key.registered);
+  const conflict = keys.filter(key => !key.registered && !isCapture(key.action));
   const collapsed = state.layout === 'collapsed';
   const prepare = (id = '') => { selectPackage(id); setNotice(''); navigate('面试准备'); };
   const end = (summary: SessionInfo) => {
@@ -137,7 +140,7 @@ export function App() {
     setNotice('面试已结束，' + summary.questionCount + ' 道问题已保存至本机。');
   };
 
-  return <AppearanceRoot font={font}>
+  return <HotkeyContext.Provider value={keys}><AppearanceRoot font={font}>
     {active ? <Workbench key={active.sessionId} initial={active} state={state}
         online={!!runtime} onEnd={end} startingAudio={startingAudio} audioWarning={audioWarning}/> : <>
       {collapsed ? <Toolbar state={state} online={!!runtime}/> :
@@ -153,7 +156,7 @@ export function App() {
           <span className={runtime ? 'online' : 'offline'}>本机服务{runtime ? '已连接' : '未连接'}</span>
           <button aria-label="最小化" data-tip="最小化" onClick={() => void api.control('minimize')}><Minus/></button>
           <button aria-label="最大化 / 还原" data-tip="最大化 / 还原" onClick={() => void api.control('maximize')}><Square/></button>
-          <button aria-label="隐藏到托盘" data-tip="隐藏到托盘" onClick={() => void api.control('hide')}><X/></button>
+          <button aria-label="隐藏到托盘" data-tip={'隐藏到托盘 · ' + keyLabel(keys, 'visibility')} onClick={() => void api.control('hide')}><X/></button>
         </WindowBar>}
       <div className="shell" hidden={collapsed}>
         <nav aria-label="主导航">
@@ -184,5 +187,5 @@ export function App() {
         </main>
       </div>
     </>}
-  </AppearanceRoot>;
+  </AppearanceRoot></HotkeyContext.Provider>;
 }

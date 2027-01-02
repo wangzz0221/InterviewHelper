@@ -176,10 +176,13 @@ def messages(
     ]
 
 
-def introduction(text: str, package: m.InterviewPackage | None) -> str:
-    """优先按明确时长选择手写专稿，缺稿依次回退 60、90、30 秒，不补写事实。"""
+def introduction(
+    text: str, package: m.InterviewPackage | None, global_intro: str = ""
+) -> str:
+    """按时长选专稿，依次回退 60、90、30 秒，均为空时才读取全局稿。"""
+    fallback = global_intro if global_intro.strip() else ""
     if not package:
-        return ""
+        return fallback
     drafts = package.self_intro
     if re.search(r"30\s*秒|三十秒|半分钟", text):
         preferred = drafts.sec30
@@ -193,5 +196,5 @@ def introduction(text: str, package: m.InterviewPackage | None) -> str:
             for v in (preferred, drafts.sec60, drafts.sec90, drafts.sec30)
             if v.strip()
         ),
-        "",
+        fallback,
     )

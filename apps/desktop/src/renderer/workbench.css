@@ -30,11 +30,31 @@
 .toolbar .finish { color: white; background: #243757; text-shadow: none; }
 .toolbar .hint { position: absolute; top: 8px; left: 12px; background: #233959; color: white; z-index: 1; }
 .workspace {
+  position: relative;
   display: grid; grid-template-columns: minmax(210px, 22%) minmax(0, 1fr) minmax(210px, 22%);
   min-height: 0; flex: 1;
 }
 .workspace.two { grid-template-columns: minmax(175px, 25%) minmax(0, 1fr); }
 .workspace.compact { grid-template-columns: minmax(0, 1fr); }
+/* 保留问答和转写节点及其滚动位置，避免半透明稿件与底层文字重叠。 */
+.workspace[data-reading=true] > :not(.intro-reader) { visibility: hidden; }
+.intro-reader {
+  position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column;
+  background: var(--surface); overflow: hidden;
+}
+.intro-reader > .row {
+  flex-wrap: wrap; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--line);
+}
+.intro-reader > .scroll {
+  flex: 1; width: min(100%, 860px); margin: 0 auto; padding: 12px clamp(12px, 4vw, 36px);
+  scroll-behavior: smooth; overflow-wrap: anywhere;
+}
+.intro-reader .av-body { line-height: 1.9; }
+.compact .intro-reader > .row { padding: 4px 8px; gap: 4px; }
+.compact .intro-reader button { padding: 4px 8px; font-size: 13px; }
+@media (max-width: 1300px) {
+  .toolbar button[aria-label="自我介绍"] span { display: none; }
+}
 .workspace aside {
   display: flex; flex-direction: column; align-items: stretch;
   min-height: 0; overflow: auto; background: var(--sidebar); padding: 16px;

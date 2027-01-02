@@ -47,7 +47,7 @@ export interface WindowState {
   stopped: boolean;
 }
 export interface Binding {
-  action: WindowAction;
+  action: WindowAction|CaptureShortcut;
   label: string;
   accelerator: string;
   registered: boolean;
@@ -159,6 +159,9 @@ export interface ManagementApi {
   analyzePackage(input: {packageId: string; useLlm?: boolean}):
     Promise<(InterviewPackage & {analysisSource: 'local'|'ai'}) |
         {analysisSource: 'failed'; analysisError: string}>;
+  getGlobalSelfIntro(): Promise<{selfIntro: string}>;
+  saveGlobalSelfIntro(selfIntro: string): Promise<{selfIntro: string}>;
+  getSessionIntro(sessionId: string): Promise<{text: string; source: 'package'|'global'|'none'}>;
   getPrompts(): Promise<PromptLayers>;
   savePrompts(input: PromptLayers): Promise<PromptLayers>;
   previewPrompts(input: {layers: PromptLayers; packageId?: string; oneShotInstruction?: string}):
@@ -184,6 +187,9 @@ export interface DesktopApi extends ManagementApi {
   control(action: WindowAction): Promise<void>;
   setInteractiveZone(inside: boolean): void;
   hotkeys(): Promise<Binding[]>;
+  saveHotkeys(keys: Binding[]): Promise<Binding[]>;
+  resetHotkeys(): Promise<Binding[]>;
+  onHotkeys(callback: (keys: Binding[]) => void): () => void;
   runtime(): Promise<RuntimeInfo|null>;
   audioDevices(): Promise<AudioDevices>;
   asrStatus(): Promise<AsrProviderStatus>;

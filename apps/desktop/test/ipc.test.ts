@@ -33,7 +33,8 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
     'llmStatus', 'saveLlmConfig', 'clearLlmConfig', 'probeLlm', 'listLlmModels', 'embeddingStatus',
     'saveEmbeddingConfig', 'clearEmbeddingConfig', 'pickLocalDir', 'listDocuments',
     'importTextDocument', 'pickAndImportDocument', 'getDocumentDetail', 'setDocumentConsent',
-    'organizeDocument', 'structureAction',
+    'organizeDocument', 'structureAction', 'saveHotkeys', 'resetHotkeys', 'onHotkeys',
+    'getGlobalSelfIntro', 'saveGlobalSelfIntro', 'getSessionIntro',
     'revokeDocument', 'deleteDocument', 'previewIndexRebuild', 'rebuildIndex', 'cancelIndexRebuild',
     'indexProgress',
     'searchLibrary', 'listPackages', 'getPackage', 'createPackage', 'updatePackage', 'duplicatePackage',
@@ -75,7 +76,7 @@ it('剪贴板仅允许主文档写入不超过 524288 字符的纯文本', async
   const url = 'file:///shida';
   const contents = {mainFrame: {url}} as unknown as WebContents;
   const core = new CoreSupervisor(() => {});
-  registerIpc(contents, url, {} as WindowManager, [], core, new SessionRoute(core));
+  registerIpc(contents, url, {} as WindowManager, undefined, core, new SessionRoute(core));
   const event = {sender: contents, senderFrame: contents.mainFrame};
   const handlers = new Map<string, (event: unknown, input: unknown) => Promise<void>>(
       electron.ipcMain.handle.mock.calls.map(([name, handler]) => [name, handler]));
@@ -92,7 +93,7 @@ it('原生选择器拒绝伪造路径和子框架，取消时不读取字节也�
   const url = 'file:///shida';
   const contents = {mainFrame: {url}} as unknown as WebContents;
   const core = new CoreSupervisor(() => {});
-  registerIpc(contents, url, {} as WindowManager, [], core, new SessionRoute(core));
+  registerIpc(contents, url, {} as WindowManager, undefined, core, new SessionRoute(core));
   const read = vi.spyOn(core, 'importFile').mockRejectedValue(new Error('敏感路径'));
   const save = vi.spyOn(core.embedding, 'save').mockRejectedValue(new Error('不可写'));
   const event = {sender: contents, senderFrame: contents.mainFrame};

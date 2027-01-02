@@ -393,10 +393,28 @@ class SQLiteWriter:
             self.db.execute("PRAGMA foreign_keys=ON")
             self._migrate()
             with self.transaction():
+                # 兼容已迁移至 v6 的数据库，个人稿独立于会话和面试包版本。
+                self.db.execute(
+                    "CREATE TABLE IF NOT EXISTS user_profile("
+                    "id INTEGER PRIMARY KEY CHECK(id=1), self_intro TEXT NOT NULL DEFAULT '')"
+                )
                 self._recover(epoch)
         except BaseException:
             self.db.close()
             raise
+
+    def self_intro(self) -> str:
+        """未设置时返回空稿，读取不触发写入。"""
+        row = self.db.execute("SELECT self_intro FROM user_profile WHERE id=1").fetchone()
+        return row["self_intro"] if row else ""
+
+    def set_self_intro(self, text: str) -> None:
+        """以单条原子语句保存原文，保留 Markdown 缩进和换行。"""
+        self.db.execute(
+            "INSERT INTO user_profile(id, self_intro) VALUES(1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET self_intro=excluded.self_intro",
+            (text,),
+        )
 
     def _migrate(self) -> None:
         """先检查版本，再执行静态迁移脚本，禁止旧程序写入新版库。"""

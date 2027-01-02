@@ -1,11 +1,13 @@
 /** 保持同一个工作台实例；窄窗、精简和折叠只改变可见分区，不重建编辑器。 */
 import {modes, ModeSelect} from './InterviewFields';
+import {AnswerView} from '@shida/answer-view';
+import {useHotkey} from './HotkeyEditor';
 import type {CommandReceipt, Language, SessionInfo, Snapshot, TriggerMode} from '@shida/contracts';
 import {
-  ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
+  BookOpen, ChevronsDownUp, ChevronsUpDown, Columns3, EyeOff, Maximize2,
   Mic, MicOff, PanelRightClose, RectangleHorizontal, ShieldAlert, Square,
 } from 'lucide-react';
-import {memo, useCallback, useEffect, useMemo, useState} from 'react';
+import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {WindowState} from '../bridge';
 import {AppearanceControls, PassThroughControl, WindowBar} from './Appearance';
 import {CaptureBar} from './CaptureBar';
@@ -28,6 +30,7 @@ function Timer({start}: {start: string}) {
 }
 
 interface ToolbarProps {
+  intro?: {open: boolean; toggle: () => void};
   state: WindowState;
   online: boolean;
   start?: string;
@@ -59,8 +62,9 @@ function CycleControls({interview, full}: {
   </>;
 }
 
-export const Toolbar = memo(function Toolbar({state, online, start, end, busy, mic, interview}: ToolbarProps) {
+export const Toolbar = memo(function Toolbar({state, online, start, end, busy, mic, interview, intro}: ToolbarProps) {
   const {control} = window.shida;
+  const key = useHotkey();
   const collapsed = state.layout === 'collapsed';
 
   return <WindowBar state={state}>
@@ -86,7 +90,9 @@ export const Toolbar = memo(function Toolbar({state, online, start, end, busy, m
           ]}/>}
       <AppearanceControls/>
     </div>
-    <button data-tip="隐藏 · Ctrl+Shift+H" aria-label="隐藏" onClick={() => void control('hide')}>
+    {intro && !collapsed && <button aria-label="自我介绍" data-tip="自我介绍" aria-expanded={intro.open}
+        onClick={intro.toggle}><BookOpen/><span>自我介绍</span></button>}
+    <button data-tip={'隐藏 · ' + key('visibility')} aria-label="隐藏" onClick={() => void control('hide')}>
       <EyeOff/><span>隐藏</span></button>
     <PassThroughControl enabled={state.passThrough}/>
     {mic && <button className="mic-toggle" aria-pressed={mic.enabled}
@@ -101,17 +107,57 @@ export const Toolbar = memo(function Toolbar({state, online, start, end, busy, m
       <button data-tip="精简" aria-label="精简" aria-pressed={state.layout === 'compact'}
           onClick={() => void control('compact')}><RectangleHorizontal/><span>精简</span></button>
     </div>}
-    <button data-tip="折叠 / 展开 · Ctrl+Alt+M" aria-label={collapsed ? '展开' : '折叠'}
+    <button data-tip={'折叠 / 展开 · ' + key('collapse')} aria-label={collapsed ? '展开' : '折叠'}
         onClick={() => void control('collapse')}>
       {collapsed ? <ChevronsUpDown/> : <ChevronsDownUp/>}<span>{collapsed ? '展开' : '折叠'}</span>
     </button>
-    <button className="danger" aria-label="紧急停止" data-tip="紧急停止 · Ctrl+Alt+X"
+    <button className="danger" aria-label="紧急停止" data-tip={'紧急停止 · ' + key('emergency')}
         onClick={() => void control('emergency')}><ShieldAlert/><span>紧急停止</span></button>
     {end && <button className="finish" data-tip="结束面试" aria-label="结束面试"
         disabled={busy} onClick={end}><Square/><span>结束面试</span></button>}
     {interview && !collapsed && <CaptureBar
         passThrough={state.passThrough} manualBusy={interview.manualBusy}/>}
   </WindowBar>;
+});
+
+/** 在受保护的工作台内阅读，只请求本场稿件，切换或关闭后丢弃迟到的回执。 */
+const IntroReader = memo(function IntroReader({id, close}: {id: string; close: () => void}) {
+  const [text, setText] = useState('');
+  const [notice, setNotice] = useState('正在读取…');
+  const [size, setSize] = useState(20);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let current = true;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', escape);
+    void window.shida.getSessionIntro(id).then(result => {
+      if (!current) return;
+      setText(result.text);
+      setNotice(result.source === 'package' ? '面试包专属稿' :
+          result.source === 'global' ? '全局自我介绍' : '暂无稿件，可在面试准备页填写全局自我介绍。');
+    }).catch(() => {
+      if (current) setNotice('读取失败，请检查本机服务后重新打开。');
+    });
+    return () => {
+      current = false;
+      window.removeEventListener('keydown', escape);
+    };
+  }, [id, close]);
+  return <section className="intro-reader" role="dialog" aria-label="自我介绍">
+    <div className="row">
+      <h2>自我介绍</h2><div className="spacer"/>
+      <button disabled={size <= 14} onClick={() => setSize(size - 2)}>A-</button>
+      <button disabled={size >= 40} onClick={() => setSize(size + 2)}>A+</button>
+      <button onClick={() => body.current?.scrollTo({top: 0, behavior: 'smooth'})}>返回顶部</button>
+      <button onClick={close} data-tip="关闭 · Esc">关闭</button>
+    </div>
+    <div className="scroll" ref={body} style={{fontSize: size}} tabIndex={0} autoFocus>
+      <small role="status">{notice}</small>
+      {text && <AnswerView answerVersionId={id} sourceText={text} contentFormat="markdown" hideAnswerTools/>}
+    </div>
+  </section>;
 });
 
 interface WorkbenchProps {
@@ -124,6 +170,9 @@ interface WorkbenchProps {
 }
 
 export function Workbench({initial, state, online, onEnd, startingAudio, audioWarning}: WorkbenchProps) {
+  const [reading, setReading] = useState(false);
+  const intro = useMemo(() => ({open: reading, toggle: () => setReading(value => !value)}), [reading]);
+  const closeIntro = useCallback(() => setReading(false), []);
   const [wide, setWide] = useState(window.innerWidth >= 1100);
   const [folded, setFolded] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -237,9 +286,9 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
   const questionState = useMemo(() => ({questions, candidates, packageId, sessionId, triggerMode}),
       [questions, candidates, packageId, sessionId, triggerMode]);
   return <Levels.Provider value={levels}>
-    <Toolbar state={state} online={online && connected} start={session.startedAt}
+    <Toolbar state={state} online={online && connected} start={session.startedAt} intro={intro}
         interview={interview} busy={ending || startingAudio} end={end} mic={micControls}/>
-    <div hidden={state.layout === 'collapsed'} className={'workspace ' +
+    <div hidden={state.layout === 'collapsed'} data-reading={reading} className={'workspace ' +
         (compact ? 'compact' : three ? 'three' : 'two')}>
       {/* 精简布局只隐藏左侧面板，避免丢失已选但尚未发送的片段。 */}
       <aside hidden={compact}>
@@ -254,6 +303,7 @@ export function Workbench({initial, state, online, onEnd, startingAudio, audioWa
       {three && <aside>{self}
         <button onClick={() => setFolded(true)}><PanelRightClose/>收起本人栏</button>
       </aside>}
+      {reading && <IntroReader id={id} close={closeIntro}/>}
     </div>
   </Levels.Provider>;
 }

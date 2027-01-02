@@ -317,7 +317,9 @@ def submit(
             "UPDATE answer_versions SET code_language=?,language_source=? WHERE answer_version_id=?",
             (target, reason, aid),
         )
-    draft = row["kind"] == "intro" and layers.introduction(row["text"], package)
+    draft = row["kind"] == "intro" and layers.introduction(
+        row["text"], package, live.store.self_intro()
+    )
     stage = "queued" if not draft and prompt["requestMode"] == "generate" else "none"
     db.execute(
         "INSERT INTO answer_tasks(task_id, answer_version_id, outbound_stage) VALUES (?, ?, ?)",

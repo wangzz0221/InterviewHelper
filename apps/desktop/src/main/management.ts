@@ -117,6 +117,9 @@ export function resources(request: Request): Resources {
     deletePackage: id => request(resource(packages, id), undefined, 'DELETE'),
     analyzePackage: ({packageId, useLlm}) =>
       request(resource(packages, packageId) + '/analyze', {useLlm, includeSource: true}),
+    getGlobalSelfIntro: () => request('/profile/self-intro'),
+    saveGlobalSelfIntro: selfIntro => request('/profile/self-intro', {selfIntro}, 'PUT'),
+    getSessionIntro: id => request(resource('/sessions', id) + '/intro'),
     getPrompts: () => request('/prompts'),
     savePrompts: input => request('/prompts', input, 'PUT'),
     previewPrompts: input => request('/prompts/preview', input),

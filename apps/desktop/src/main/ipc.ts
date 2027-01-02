@@ -11,6 +11,8 @@ import {extensions, validId} from './management';
 import type {CommandEnvelope} from '@shida/contracts';
 import type {AsrInput, Binding, BusinessType, WindowAction} from '../bridge';
 import {CredentialError} from './credentialVault';
+import {DEFAULT_KEYS, HotkeyError} from '../hotkeys';
+import type {HotkeyManager} from './hotkeyManager';
 import type {CoreSupervisor} from './coreSupervisor';
 import type {WindowManager} from './windowManager';
 
@@ -116,7 +118,7 @@ export class SessionRoute {
 }
 
 export function registerIpc(contents: WebContents, url: string, windows: WindowManager,
-    bindings: Binding[], core: CoreSupervisor, route: SessionRoute, capture?: CaptureCoordinator): void {
+    keys: HotkeyManager|undefined, core: CoreSupervisor, route: SessionRoute, capture?: CaptureCoordinator): void {
   function trusted(event: IpcMainInvokeEvent|IpcMainEvent): boolean {
     return event.sender === contents && event.senderFrame === contents.mainFrame &&
         event.senderFrame?.url === url;
@@ -131,6 +133,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
         // 仅允许预定义的配置错误码穿过桥，禁止转发驱动、文件和请求的原始异常。
         if (error instanceof Error && error.message === '原图已按隐私策略释放，请重新截图提交') throw error;
         if (error instanceof CredentialError) throw new Error(error.code);
+        if (error instanceof HotkeyError) throw new Error(error.message);
         throw new Error('操作失败，请检查本机服务或刷新会话');
       }
     });
@@ -167,7 +170,9 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   ipcMain.on('window:pointer-zone', (event, inside: unknown) => {
     if (trusted(event) && typeof inside === 'boolean') windows.setInteractiveZone(inside);
   });
-  handle('window:keys', () => bindings);
+  handle('window:keys', () => keys?.snapshot() ?? []);
+  handle<Binding[]>('window:saveKeys', input => keys?.save(input));
+  handle('window:resetKeys', () => keys?.save(DEFAULT_KEYS));
   handle('core:runtime', () => core.runtime());
   handle('audio:devices', () => core.audioDevices());
   handle('asr:status', () => core.asr.status());
@@ -250,6 +255,9 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('packages:duplicate', api.duplicatePackage);
   handle('packages:delete', api.deletePackage);
   handle('packages:analyze', api.analyzePackage);
+  handle('profile:get', api.getGlobalSelfIntro);
+  handle('profile:save', api.saveGlobalSelfIntro);
+  handle('profile:session', api.getSessionIntro);
   handle('prompts:get', api.getPrompts);
   handle('prompts:save', api.savePrompts);
   handle('prompts:preview', api.previewPrompts);

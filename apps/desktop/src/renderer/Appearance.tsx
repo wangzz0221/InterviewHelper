@@ -1,5 +1,6 @@
 /** 仅持久化本地外观。半透明色施加在各分区的底色上，文字和图标不参与淡化。 */
 import {MousePointer2} from 'lucide-react';
+import {useHotkey} from './HotkeyEditor';
 import {
   createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode,
 } from 'react';
@@ -87,8 +88,9 @@ export function WindowBar({state, children}: {state: WindowState; children: Reac
 }
 
 export function PassThroughControl({enabled}: {enabled: boolean}) {
+  const key = useHotkey();
   return <button className="pass-toggle" aria-pressed={enabled} aria-label="鼠标穿透"
-      data-tip={enabled ? '工具条可点 · 正文穿透中，点击关闭（Ctrl+Shift+I）' : '开启正文穿透（Ctrl+Shift+I）'}
+      data-tip={(enabled ? '工具条可点 · 正文穿透中，点击关闭' : '开启正文穿透') + ' · ' + key('passThrough')}
       onClick={() => void window.shida.control('passThrough')}>
     <MousePointer2/>穿透{enabled ? '开' : '关'}
   </button>;

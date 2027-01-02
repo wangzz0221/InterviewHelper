@@ -131,7 +131,7 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
       evidenceSummary: '只有教程', judgment: 'knowledge_only', followUps: ['如何测量？'], actionAdvice: '补充实测'}]};
   vi.mocked(api.llmStatus).mockResolvedValue({...await api.llmStatus(), configured: true});
   vi.mocked(api.analyzePackage).mockResolvedValue({...analyzed, analysisSource: 'ai'});
-  fireEvent.click(await screen.findByText('面试包'));
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   await ready('新建岗位包'); click('新建岗位包');
   expect(api.createPackage).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('回答偏好与热词纠错'));
@@ -261,6 +261,11 @@ it('设置页凭据只回填掩码，回答偏好仅保留单框并关闭隐藏�
   await screen.findByText('模型配置已保存');
   expect(api.saveLlmConfig).toHaveBeenCalledWith(expect.objectContaining({model: 'qwen-flash', apiKey: 'new-only'}));
   expect(chat.getByLabelText<HTMLInputElement>('API Key').value).toBe('••••••••only');
+  expect(screen.queryByText('窗口外观')).toBeNull();
+  expect(screen.queryByText('回答偏好')).toBeNull();
+  fireEvent.click(screen.getByText('面试准备'));
+  await screen.findByLabelText('全局偏好');
+  expect(screen.queryByLabelText('场景')).toBeNull();
   const prefCard = within(screen.getByRole('article', {name: '回答偏好'}));
   expect(prefCard.queryAllByRole('textbox')).toHaveLength(1);
   expect(screen.queryByText(/先给口语化短答结论/)).toBeNull();
@@ -394,7 +399,7 @@ it('面试包的放弃和删除保留确认，AI 外发单次点击且不使用�
     {...pack, packageId: 'other', name: '第二岗位'}]);
   vi.mocked(api.llmStatus).mockResolvedValue({...await api.llmStatus(), configured: true});
   vi.mocked(api.analyzePackage).mockResolvedValue({...pack, rawJd: '熟悉 RAG', analysisSource: 'ai'});
-  fireEvent.click(await screen.findByText('面试包'));
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   await screen.findByLabelText('包名称');
   change('包名称', '未保存');
   click('新建岗位包');
@@ -436,7 +441,7 @@ it('一个自我介绍输入框兼容旧三稿，改名不丢稿，主动清空�
   vi.mocked(api.updatePackage).mockImplementation(async value => ({
     ...value, versionId: 'v' + (value.revision + 1), revision: value.revision + 1,
   }));
-  fireEvent.click(await screen.findByText('面试包'));
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   expect((await screen.findByLabelText<HTMLTextAreaElement>('自我介绍')).value).toBe('旧长稿');
   expect(screen.getAllByLabelText(/自我介绍/)).toHaveLength(1);
   change('公司', '示例公司'); click('保存面试包');
@@ -460,7 +465,7 @@ it('搜索、练习和侧栏导航共用一份草稿，取消离开不重置，�
     qaId: 'q', category: 'project', question: '如何评估？', intent: '指标',
     referenceAnswer: '示例', mastered: false,
   }]}, {...pack, name: '目标岗位', company: '示例科技', packageId: 'p2'}]);
-  fireEvent.click(await screen.findByText('面试包'));
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   await screen.findByLabelText('包名称');
   change('搜索面试包', '示例科技');
   expect(screen.queryByText('通用面试')).toBeNull();

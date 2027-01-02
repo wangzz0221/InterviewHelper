@@ -1,5 +1,6 @@
 /** 只接收屏幕元数据和队列计数，界面不持有图像。 */
 import {Camera, Scan, GalleryHorizontalEnd, Undo2, Send, X} from 'lucide-react';
+import {useHotkey} from './HotkeyEditor';
 import {useEffect, useState} from 'react';
 import type {CaptureDisplay, CaptureState} from '../bridge';
 import {StealthSelect} from './StealthSelect';
@@ -72,6 +73,7 @@ export function CaptureBar({passThrough, manualBusy}: {
   const data = useCapture();
   const {state} = data;
   const run = window.shida.capture;
+  const key = useHotkey();
   const count = state?.queuedCount ?? 0;
   const busy = state?.phase === 'capturing' || state?.phase === 'sending';
   const disabled = busy || state?.displayNeedsConfirm;
@@ -79,7 +81,7 @@ export function CaptureBar({passThrough, manualBusy}: {
     {state?.held ? <>
       <strong>{manualBusy ? '上一题生成中' : '截图待发'}</strong>
       <button disabled={busy} onClick={() => void run('replace')}>停止上一题并发送</button>
-        <button disabled={busy || manualBusy} data-tip="立即发送 · Ctrl+Shift+Enter"
+        <button disabled={busy || manualBusy} data-tip={'立即发送 · ' + key('send')}
             onClick={() => void run('release')}>立即发送</button>
       <button onClick={() => void run('cancel')}>丢弃</button>
     </> : <>
@@ -87,7 +89,7 @@ export function CaptureBar({passThrough, manualBusy}: {
       {(['full', 'region', 'multi'] as const).map((action, i) => {
         const name = ['全屏截图', '区域截图', '连续截图'][i];
         const Icon = [Camera, Scan, GalleryHorizontalEnd][i];
-        return <button key={action} aria-label={name} data-tip={name + ' · Ctrl+Shift+' + 'FAM'[i]}
+        return <button key={action} aria-label={name} data-tip={name + ' · ' + key(action)}
             disabled={disabled} onClick={() => void run(action)}><Icon/><span>{name}</span></button>;
       })}
       {busy ? <>
@@ -96,9 +98,9 @@ export function CaptureBar({passThrough, manualBusy}: {
           <button aria-label="取消整批" onClick={() => void run('cancel')}><X/><span>取消整批</span></button>}
       </> : count > 0 ? <>
         <strong>{count}/4</strong>
-        <button disabled={busy} aria-label="撤回末张" data-tip="撤回末张 · Ctrl+Shift+Backspace" onClick={() => void run('undo')}>
+        <button disabled={busy} aria-label="撤回末张" data-tip={'撤回末张 · ' + key('undo')} onClick={() => void run('undo')}>
           <Undo2/><span>撤回</span></button>
-        <button className="primary" data-tip="发送整批 · Ctrl+Shift+Enter" disabled={busy}
+        <button className="primary" data-tip={'发送整批 · ' + key('send')} disabled={busy}
             onClick={() => void run('send')}><Send/>发送 {count} 张</button>
         <button aria-label="取消整批" data-tip="取消整批" onClick={() => void run('cancel')}><X/><span>取消</span></button>
       </> : !state?.message && <CaptureTiming timing={state?.timing}/>}

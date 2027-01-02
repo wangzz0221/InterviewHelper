@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send, Message
 
 from shida_core import models as m
 from shida_core.api.management import mount_management
+from shida_core.prompts import layers
 from shida_core.audio.capture import PyAudioWPatchSource
 from shida_core.providers.doubao_asr import AsrConfig, AsrError, DoubaoRealtimeAsrAdapter
 from shida_core.sessions.coordinator import SessionCoordinator
@@ -222,6 +223,17 @@ def create_app(data_dir: Path, token: str | None = None) -> FastAPI:
     async def sessions() -> list[dict]:
         """返回不含回答正文的会话列表。"""
         return [item.wire() for item in app.state.core.store.sessions()]
+
+    @app.get("/v1/sessions/{session_id}/intro")
+    async def session_intro(session_id: str) -> dict[str, str]:
+        """仅查本场冻结版本和本地全局稿，不触发回答任务或模型请求。"""
+        core = app.state.core
+        info = core.store.info(session_id)
+        draft = layers.introduction("", core.packages.frozen(info.package_version_id))
+        if draft:
+            return {"text": draft, "source": "package"}
+        text = layers.introduction("", None, core.store.self_intro())
+        return {"text": text, "source": "global" if text else "none"}
 
     @app.get("/v1/sessions/{session_id}/snapshot")
     async def snapshot(session_id: str) -> dict:

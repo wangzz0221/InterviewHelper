@@ -4,7 +4,6 @@ import type {EmbeddingProviderStatus} from '@shida/contracts';
 import {ModelSettings} from './ModelSettings';
 import {SecretKeyInput, type SecretKeyHandle} from './SecretKeyInput';
 import {ModelDownload} from './ModelDownload';
-import {Preferences} from './Preferences';
 import {retrieval, useOperation} from './InterviewFields';
 import {StealthSelect} from './StealthSelect';
 
@@ -67,5 +66,5 @@ function Vectors() {
 
 /** 配置读取故障按卡片隔离，不因单个凭据损坏而禁用其他服务。 */
 export function LlmSettings() {
-  return <><ModelSettings/><Preferences/><Vectors/></>;
+  return <><ModelSettings/><Vectors/></>;
 }

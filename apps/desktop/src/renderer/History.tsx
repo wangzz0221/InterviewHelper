@@ -8,8 +8,8 @@ import {AnswerDetails} from './InterviewFields';
 
 const labels = {ended: '已结束', stopped: '已紧停', interrupted: '已中断', active: '进行中'};
 
-function scenario(row: SessionInfo): string {
-  return row.packageName || (row.scenario === 'general' ? '通用面试' : row.scenario);
+function packageLabel(row: SessionInfo): string {
+  return row.packageName || '自由练习';
 }
 
 function date(row: SessionInfo): string {
@@ -46,7 +46,7 @@ function Review({snapshot, back}: {snapshot: Snapshot; back: () => void}) {
   const lines = snapshot.segments.filter(s => s.isFinal).sort((a, b) => a.startMs - b.startMs);
   return <section className="page scroll">
     <button className="review-back" disabled={action.busy} onClick={back}><ArrowLeft/>返回列表</button>
-    <h1>{scenario(snapshot)} · {date(snapshot)}</h1>
+    <h1>{packageLabel(snapshot)} · {date(snapshot)}</h1>
     <div className="row">
       <button disabled={action.busy} onClick={() => void action.run([snapshot.sessionId], 'copy')}>复制 Markdown</button>
       <button disabled={action.busy} onClick={() => void action.run([snapshot.sessionId], 'md')}>导出 Markdown</button>
@@ -98,7 +98,7 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
   const list = useRef<HTMLDivElement>(null);
   const position = useRef<{top: number; left: number; button: HTMLButtonElement} | null>(null);
   const matches = rows.filter(row =>
-    [scenario(row), date(row), row.sessionId, labels[row.status]].join(' ')
+    [packageLabel(row), date(row), row.sessionId, labels[row.status]].join(' ')
         .toLowerCase().includes(filter.trim().toLowerCase()));
   const eligible = matches.filter(row => row.status !== 'active');
   const marked = eligible.filter(row => checked.has(row.sessionId));
@@ -164,7 +164,7 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
       </div>
       <div className="row filters">
         <label className="search"><Search/><input aria-label="搜索面试记录" value={filter} disabled={locked}
-            onChange={event => search(event.target.value)} placeholder="搜索场景、时间、状态或会话 ID"/></label>
+            onChange={event => search(event.target.value)} placeholder="搜索面试包、时间、状态或会话 ID"/></label>
         <button data-tip="刷新记录" disabled={locked} onClick={refresh}><RefreshCw/>刷新</button>
         <div className="spacer"/>
         {!!marked.length && (['md', 'json'] as const).map(format =>
@@ -175,7 +175,7 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
           <Trash2/>删除选中（{marked.length}）</button>}
       </div>
       {deleting && <div className="history-confirm inset" role="group" aria-label="删除确认">
-        <strong>{deleting.length === 1 ? '删除「' + scenario(deleting[0]) + '」 · ' + date(deleting[0]) + '？' :
+        <strong>{deleting.length === 1 ? '删除「' + packageLabel(deleting[0]) + '」 · ' + date(deleting[0]) + '？' :
           '删除选中的 ' + deleting.length + ' 场面试？'}</strong>
         <p>将删除本机字幕、问答和关联记录，无法撤销。面试包、知识库、备份和已导出的文件保留。</p>
         <div className="row"><button autoFocus disabled={loading} onClick={() => confirm(undefined)}>取消</button>
@@ -188,10 +188,10 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
             disabled={locked || !eligible.length} checked={!!eligible.length && marked.length === eligible.length}
             ref={node => { if (node) node.indeterminate = !!marked.length && marked.length < eligible.length; }}
             onChange={e => mark(new Set(e.target.checked ? eligible.map(row => row.sessionId) : []))}/></th>
-          <th>面试场景</th><th>开始时间</th><th>问题数</th><th>状态</th><th>操作</th></tr></thead>
+          <th>面试包</th><th>开始时间</th><th>问题数</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>{matches.map(row => <tr key={row.sessionId}
               aria-selected={selected === row.sessionId || checked.has(row.sessionId)}>
-            <td><input type="checkbox" aria-label={'选择 ' + scenario(row) + ' ' + date(row)}
+            <td><input type="checkbox" aria-label={'选择 ' + packageLabel(row) + ' ' + date(row)}
                 disabled={locked || row.status === 'active'} checked={checked.has(row.sessionId)}
                 onChange={e => {
                   const next = new Set(checked);
@@ -199,14 +199,11 @@ export function History({rows, prepare, refresh, removed}: HistoryProps) {
                   else next.delete(row.sessionId);
                   mark(next);
                 }}/></td>
-            <td><strong>{scenario(row)}</strong></td><td>{date(row)}</td><td>{row.questionCount}</td>
+            <td><strong>{packageLabel(row)}</strong></td><td>{date(row)}</td><td>{row.questionCount}</td>
             <td><span className={'badge ' + row.status}>{labels[row.status]}</span></td>
             <td><div className="row"><button disabled={locked} className="link"
                 onClick={e => void open(row.sessionId, e.currentTarget)}>查看详情<ChevronRight/></button>
-              {(['md', 'json'] as const).map(format =>
-                <button key={format} className="link" disabled={locked} data-tip={'导出 ' + format.toUpperCase()}
-                    onClick={() => void action.run([row.sessionId], format)}>{format.toUpperCase()}</button>)}
-              <button className="history-remove danger" data-tip="删除记录" aria-label={'删除记录 ' + scenario(row) + ' ' + date(row)}
+              <button className="history-remove danger" data-tip="删除记录" aria-label={'删除记录 ' + packageLabel(row) + ' ' + date(row)}
                   disabled={locked || row.status === 'active'} onClick={() => confirm([row])}><Trash2/></button>
             </div></td>
           </tr>)}</tbody>

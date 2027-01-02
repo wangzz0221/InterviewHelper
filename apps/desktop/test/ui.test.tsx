@@ -17,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('主标题栏和设置页共用黑白主题与表面不透明度，重开工作台恢复偏好', async () => {
+it('设置页不再重复外观控件，重开工作台恢复标题栏偏好', async () => {
   const {view} = fixture();
   const bar = await screen.findByLabelText('主窗口标题栏');
   const app = view.container.querySelector<HTMLElement>('.app')!;
@@ -33,8 +33,9 @@ it('主标题栏和设置页共用黑白主题与表面不透明度，重开工�
   expect(app.style.getPropertyValue('--bg-alpha')).toBe('0.57');
   click('设置');
   const settings = within(screen.getByRole('main'));
-  expect(settings.getByText('57%')).toBeTruthy();
-  fireEvent.change(settings.getByRole('slider', {name: '透明度'}), {target: {value: '65'}});
+  expect(settings.queryByRole('slider', {name: '透明度'})).toBeNull();
+  expect(within(bar).getByText('57%')).toBeTruthy();
+  fireEvent.change(slider, {target: {value: '65'}});
   expect(within(bar).getByText('65%')).toBeTruthy();
   expect(JSON.parse(localStorage.getItem('shida.appearance')!)).toEqual({theme: 'light', alpha: 65});
   view.unmount();

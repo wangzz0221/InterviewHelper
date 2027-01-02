@@ -7,8 +7,9 @@ import type {InterviewPackage, EmbeddingProviderStatus, LlmProviderStatus, Trigg
 import type {Preflight, RuntimeInfo, Snapshot} from '@shida/contracts';
 import {CheckCircle2, Play, ShieldCheck} from 'lucide-react';
 import {useEffect, useState} from 'react';
-import {CAPTURE_SHORTCUTS, type Binding, type WindowState} from '../bridge';
-import {AppearanceControls} from './Appearance';
+import type {Binding, WindowState} from '../bridge';
+import {Preferences, GlobalIntro} from './Preferences';
+import {HotkeyEditor} from './HotkeyEditor';
 import {AsrSettings} from './AsrSettings';
 import {AudioSetup, useAudioSetup, type TrackChoice} from './AudioSetup';
 import {StealthSelect} from './StealthSelect';
@@ -63,7 +64,6 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
     return () => { valid = false; };
   }, [online, initialPackageId]);
   const audio = useAudioSetup(online);
-  const [scenario, setScenario] = useState('general');
   const [check, setCheck] = useState<Preflight>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,7 +71,7 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
     setBusy(true);
     setError('');
     const command = {commandId: crypto.randomUUID(), payload: {
-      scenario, packageId: packageId || undefined, triggerMode, useAllDocuments,
+      scenario: 'general', packageId: packageId || undefined, triggerMode, useAllDocuments,
     }};
     try {
       if (start) {
@@ -96,10 +96,6 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
   return <section className="preparation">
     <div className="page scroll">
       <div className="row"><h1>面试准备</h1><div className="spacer"/>
-        <label>场景 <StealthSelect aria-label="场景" value={scenario} disabled={busy} onChange={next => {
-          setScenario(next);
-          setCheck(undefined);
-        }} options={[{value: 'general', label: '通用面试'}]}/></label>
       </div>
       <div className="pair">
         <AudioSetup audio={audio} busy={busy || !online} settings={settings}
@@ -136,6 +132,7 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
           </div>
         </article>
       </div>
+      {online && <><Preferences/><GlobalIntro/></>}
       <div className="preflight-strip">
         <div className="scope-line">
           <strong><ShieldCheck/>本场数据边界</strong>
@@ -184,10 +181,6 @@ export function Settings({keys, runtime, state, font, setFont}: SettingsProps) {
   return <section className="page scroll"><h1>设置</h1>
     <AsrSettings online={!!runtime}/>
     {runtime && <LlmSettings key={runtime.serviceEpoch}/>}
-    <article className="panel"><h2>窗口外观</h2>
-      <AppearanceControls/>
-      <small>透明度只影响背景。</small>
-    </article>
     <article className="panel"><h2>本机服务：{runtime ? '已连接（v' + runtime.protocolVersion + '）' : '未连接'}</h2>
       {!runtime && <p>请重启拾答。</p>}
     </article>
@@ -196,20 +189,7 @@ export function Settings({keys, runtime, state, font, setFont}: SettingsProps) {
         '已请求 Windows 在共享和录屏时隐藏拾答。本机仍可见，部分软件仍可能录到窗口。' :
         '未能请求 Windows 隐藏拾答，共享和录屏时可能包含窗口。'}共享前请先检查预览。</p>
     </article>
-    <article className="panel"><h2>全局热键</h2>
-      {keys.map(key => <div className="row binding" key={key.action}>{key.label}
-        <div className="spacer"/><kbd>{key.accelerator.replace('CommandOrControl', 'Ctrl / ⌘')}</kbd>
-        <span className={key.registered ? 'success' : 'danger'}>{key.registered ? '已注册' : '冲突或注册失败'}</span>
-      </div>)}
-      <small>热键失效时，可从系统托盘恢复窗口。</small>
-      <details className="inset">
-        <summary>面试中的截图快捷键</summary>
-        <p>隐藏拾答后仍可主动截图，框选时只显示选区。单张直接发送，连拍后按发送键一起提交。</p>
-        {CAPTURE_SHORTCUTS.map(([suffix, action, label]) => <div className="row binding" key={action}>
-          {label}<div className="spacer"/><kbd>Ctrl + Shift + {suffix}</kbd>
-        </div>)}
-      </details>
-    </article>
+    <HotkeyEditor keys={keys}/>
     <article className="panel"><label>正文字号　<StealthSelect aria-label="正文字号" value={String(font)}
         onChange={next => setFont(Number(next))}
         options={[13, 15, 17, 19].map(size => ({value: String(size), label: size + ' px'}))}/></label></article>
