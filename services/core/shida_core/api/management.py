@@ -56,7 +56,13 @@ class Consent(m.WireModel):
     cloud_consent: bool
 
 
-class Rebuild(m.WireModel):
+class RebuildPreview(m.WireModel):
+    """空请求默认增量重建。"""
+
+    force: bool = False
+
+
+class Rebuild(RebuildPreview):
     """仅本地重建允许不提供确认标识。"""
 
     preview_id: m.Identifier | None = None
@@ -285,16 +291,25 @@ def mount_management(app: FastAPI) -> None:
         core().library.revoke(document_id, delete=True)
         return {"deleted": True}
 
+    @app.get("/v1/library/index/progress")
+    async def index_progress() -> dict:
+        """只读取当前进程最近一代的进度，不触发建库或模型请求。"""
+        return core().library.index.progress.model_dump(by_alias=True)
+
     @app.post("/v1/library/index/preview")
-    async def preview() -> dict:
+    async def preview(request: Request) -> dict:
         """确认之前展示实际外发范围。"""
-        return core().library.preview_rebuild()
+        options = await _body(request, RebuildPreview)
+        return core().library.preview_rebuild(force=options.force)
 
     @app.post("/v1/library/index/rebuild")
     async def rebuild(request: Request) -> dict:
         """异步受理，不阻塞全文查询。"""
-        ticket = (await _body(request, Rebuild)).preview_id
-        return {"generationId": core().library.index.rebuild_index(ticket)}
+        options = await _body(request, Rebuild)
+        generation = core().library.index.rebuild_index(
+            options.preview_id, force=options.force
+        )
+        return {"generationId": generation}
 
     @app.post("/v1/library/index/cancel")
     async def cancel() -> dict:

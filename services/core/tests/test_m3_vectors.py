@@ -150,7 +150,9 @@ def test_failed_generation_never_replaces_ready(tmp_path: Path) -> None:
             previous = index.rebuild_index(library.preview_rebuild()["previewId"])
             await index.job
             for dimension in (3, 0):
-                failed = index.rebuild_index(library.preview_rebuild()["previewId"])
+                failed = index.rebuild_index(
+                    library.preview_rebuild(force=True)["previewId"], force=True
+                )
                 await index.job
                 assert index.active() == previous
                 assert store.db.execute(
@@ -195,7 +197,7 @@ def test_rag04_isolated_atomic_generation(tmp_path: Path) -> None:
             assert not await lib.retriever.search("缓存", ids[2:])
             local.entered.clear()
             local.pause.clear()
-            index.rebuild_index()
+            index.rebuild_index(force=True)
             await asyncio.wait_for(local.entered.wait(), 2)
             assert index.active() == first
             assert (await lib.retriever.search("缓存", ids))[
@@ -318,7 +320,9 @@ def test_rag06_cloud_gate_and_midflight_stop(
             lib.consent(extra.document_id, False)
             sent.clear()
             paused = True
-            building = index.rebuild_index(lib.preview_rebuild()["previewId"])
+            building = index.rebuild_index(
+                lib.preview_rebuild(force=True)["previewId"], force=True
+            )
             await asyncio.wait_for(started.wait(), 2)
             assert index.active() == cloud_id
             if action == "cancel":

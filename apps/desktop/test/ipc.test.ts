@@ -35,6 +35,7 @@ it('预加载仅提供具名方法，订阅不转发原始事件且能退订', a
     'importTextDocument', 'pickAndImportDocument', 'getDocumentDetail', 'setDocumentConsent',
     'organizeDocument', 'structureAction',
     'revokeDocument', 'deleteDocument', 'previewIndexRebuild', 'rebuildIndex', 'cancelIndexRebuild',
+    'indexProgress',
     'searchLibrary', 'listPackages', 'getPackage', 'createPackage', 'updatePackage', 'duplicatePackage',
     'deletePackage', 'analyzePackage', 'getPrompts', 'savePrompts', 'previewPrompts',
   ].sort());

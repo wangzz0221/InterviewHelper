@@ -212,6 +212,6 @@ class Library:
         ):
             (self.root / digest).unlink(missing_ok=True)
 
-    def preview_rebuild(self) -> dict:
+    def preview_rebuild(self, *, force: bool = False) -> dict:
         """只读清单与一次性确认标识，绝不在预览时向云端探测。"""
-        return self.index.preview_rebuild(self.documents())
+        return self.index.preview_rebuild(self.documents(), force=force)

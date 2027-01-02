@@ -1,6 +1,8 @@
 """验证真实全文负载下的调度、代次回收、连接生命周期和安装包来源。"""
 
 import asyncio
+from array import array
+from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from statistics import median
@@ -24,6 +26,184 @@ class _Local(EmbeddingAdapter):
     async def embed(self, text: str, *, query: bool = False) -> list[float]:
         """建库与检索使用同一维度。"""
         return [1.0] + [0.0] * 511
+
+
+def test_index_progress(client: TestClient) -> None:
+    """阻塞第二批，验证进度只包含第一批已提交的分块。"""
+    library = client.app.state.core.library
+    path = "/v1/library/index/"
+    progress = path + "progress"
+    assert client.get(progress, headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.get(progress).json() == {
+        "generationId": None, "status": "idle", "force": False, "totalChunks": 0,
+        "processedChunks": 0, "reusedChunks": 0, "computedChunks": 0,
+    }
+    waiting = asyncio.Event()
+
+    class Blocking(_Local):
+        """末块等待取消，避免依赖机器速度。"""
+
+        async def embed(self, text: str, *, query: bool = False) -> list[float]:
+            """进入第二批时通知测试线程。"""
+            if text == "末块":
+                waiting.set()
+                await asyncio.Event().wait()
+            return await super().embed(text)
+
+    async def setup() -> None:
+        """补足本地首批的六十四块。"""
+        library.index.adapter = Blocking()
+        doc = await library.ingest(ImportDocument(text="首块"))
+        with library.store.transaction() as db:
+            db.executemany(
+                "INSERT INTO chunks VALUES(?,?,?,'',NULL,?,0,2,?)",
+                ((str(i), doc.version_id, i, "末块" if i == 64 else "正文", str(i))
+                 for i in range(1, 65)),
+            )
+
+    client.portal.call(setup)
+    generation = client.post(path + "rebuild", json={"force": True}).json()["generationId"]
+    client.portal.call(asyncio.wait_for, waiting.wait(), 5)
+    snapshot = client.get(progress).json()
+    assert snapshot == {
+        "generationId": generation, "status": "building", "force": True, "totalChunks": 65,
+        "processedChunks": 64, "reusedChunks": 0, "computedChunks": 64,
+    }
+    assert client.post(path + "cancel").status_code == 200
+    assert client.get(progress).json() == {**snapshot, "status": "cancelled"}
+
+
+def test_incremental_rebuild(client: TestClient) -> None:
+    """验证跨标识复用、混合批次、强制计算及指纹隔离。"""
+    library = client.app.state.core.library
+    index = library.index
+    calls: list[str] = []
+
+    class Counting(_Local):
+        """按输入记录推理。"""
+
+        async def embed(self, text: str, *, query: bool = False) -> list[float]:
+            """让不同正文有不同向量，便于发现错位。"""
+            calls.append(text)
+            return [float(ord(text[0])), 1.0] + [0.0] * (self.fingerprint.dimension - 2)
+
+    async def build(force: bool = False) -> bytes:
+        """对发布的正文和问题向量一起计算摘要。"""
+        calls.clear()
+        generation = index.rebuild_index(force=force)
+        await index.job
+        assert index.active() == generation
+        digest = sha256()
+        for body, question in library.store.db.execute(
+            "SELECT i.vector_blob,q.vector_blob FROM index_members i "
+            "LEFT JOIN question_vectors q USING(generation_id,chunk_id) "
+            "WHERE generation_id=? ORDER BY i.chunk_id", (generation,),
+        ):
+            digest.update(body)
+            digest.update(question or b"")
+        return digest.digest()
+
+    async def exercise() -> None:
+        index.adapter = Counting()
+        doc = await library.ingest(ImportDocument(text="甲"))
+        with library.store.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO chunk_context "
+                       "SELECT chunk_id,'来源','问题','正文' FROM chunks")
+        original = await build()
+        assert calls == ["正文", "问题"]
+        preview = library.preview_rebuild()
+        assert preview["reusedChunks"] == 1 and not preview["force"]
+        assert preview["estimatedChunks"] == preview["estimatedChars"] == 0
+        assert await build() == original and not calls
+        await library.ingest(ImportDocument(text="乙"))
+        assert library.preview_rebuild()["estimatedChunks"] == 1
+        mixed = await build()
+        assert calls == ["乙"]
+        full = library.preview_rebuild(force=True)
+        assert full["force"] and full["reusedChunks"] == 0
+        assert (full["estimatedChunks"], full["estimatedChars"]) == (3, 5)
+        assert await build(True) == mixed and calls == ["正文", "问题", "乙"]
+        with library.store.transaction() as db:
+            db.execute("INSERT INTO chunks VALUES('副本',?,2,'',NULL,'不同原文',0,4,'副本')",
+                       (doc.version_id,))
+            db.execute("INSERT INTO chunk_context VALUES('副本','副本','问题','正文')")
+        assert library.preview_rebuild()["reusedChunks"] == 3
+        await build()
+        assert not calls
+        with library.store.transaction() as db:
+            db.execute("UPDATE index_members SET vector_blob=? WHERE chunk_id=?",
+                       (bytes(512 * 4), "副本"))
+        assert library.preview_rebuild()["reusedChunks"] == 2
+        await build()
+        assert calls == ["正文", "问题"]
+        library.revoke(doc.document_id)
+        assert library.preview_rebuild()["reusedChunks"] == 1
+        for model, dimension in (("新模型", 512), ("新模型", 4)):
+            index.adapter.fingerprint = Fingerprint("local", "synthetic", model, dimension)
+            assert library.preview_rebuild()["reusedChunks"] == 0
+            await build()
+            assert calls == ["乙"] and index.status().indexed_chunk_count == 1
+
+    client.portal.call(exercise)
+
+
+@pytest.mark.parametrize("bad", [None, b"x", bytes(8)] + [
+    array("f", [value, 1]).tobytes() for value in (float("inf"), float("nan"))
+])
+def test_cloud_reuse(client: TestClient, bad: bytes | None) -> None:
+    """云端票据绑定强制标志，问题向量损坏时两条输入一起重算。"""
+    library = client.app.state.core.library
+    index = library.index
+    batches: list[list[str]] = []
+
+    async def embed_batch(inputs: list[str]) -> list[list[float]]:
+        """记录批次，包括误发的空批次。"""
+        batches.append(inputs)
+        return [[1.0, 0.0] for _ in inputs]
+
+    async def setup() -> None:
+        index.configure(EmbeddingConfig(mode="cloud", base_url="https://example.invalid",
+                                        model="test", api_key="temporary"))
+        index.cloud.embed_batch = embed_batch
+        await library.ingest(ImportDocument(text="甲", cloud_consent=True))
+        with library.store.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO chunk_context "
+                       "SELECT chunk_id,'来源','问题','正文' FROM chunks")
+
+    async def finish() -> None:
+        await index.job
+        assert index.active() == generation
+
+    def corrupt() -> None:
+        """模拟存储缺失和异常浮点值。"""
+        with library.store.transaction() as db:
+            if bad is None:
+                db.execute("DELETE FROM question_vectors")
+            else:
+                db.execute("UPDATE question_vectors SET vector_blob=?", (bad,))
+
+    client.portal.call(setup)
+    path = "/v1/library/index/"
+    for step, force in enumerate((True, False, False)):
+        preview = (client.post(path + "preview", json={"force": True}) if force
+                   else client.post(path + "preview")).json()
+        assert preview["force"] is force
+        assert preview["reusedChunks"] == int(step == 1)
+        assert preview["estimatedChunks"] == (0 if step == 1 else 2)
+        payload = {"previewId": preview["previewId"], "force": not force}
+        assert client.post(path + "rebuild", json=payload).status_code == 409
+        payload["force"] = force
+        generation = client.post(path + "rebuild", json=payload).json()["generationId"]
+        client.portal.call(finish)
+        assert client.get(path + "progress").json() == {
+            "generationId": generation, "status": "ready", "force": force,
+            "totalChunks": 1, "processedChunks": 1,
+            "reusedChunks": int(step == 1), "computedChunks": int(step != 1),
+        }
+        assert len(batches) == (1 if step < 2 else 2)
+        if step == 1:
+            client.portal.call(corrupt)
+    assert batches == [["正文", "问题"]] * 2
 
 
 def test_runtime(client: TestClient) -> None:

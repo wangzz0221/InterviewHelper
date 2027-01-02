@@ -92,7 +92,18 @@ export type EmbeddingInput = {mode: 'local'} | {
   mode: 'cloud'; baseUrl: string; model: string; dimension?: number; apiKey?: string;
 };
 export interface ImportMeta {docKind: DocKind|'auto'; title?: string; cloudConsent?: boolean; bindPackageId?: string}
+export interface IndexProgress {
+  generationId: string|null;
+  status: 'idle'|'building'|'ready'|'cancelled'|'failed';
+  force: boolean;
+  totalChunks: number;
+  processedChunks: number;
+  reusedChunks: number;
+  computedChunks: number;
+}
 export interface IndexPreview {
+  force?: boolean;
+  reusedChunks?: number;
   previewId: string;
   mode: 'local'|'cloud';
   provider: string;
@@ -134,8 +145,9 @@ export interface ManagementApi {
   setDocumentConsent(input: {documentId: string; cloudConsent: boolean}): Promise<DocumentSummary>;
   revokeDocument(id: string): Promise<DocumentSummary>;
   deleteDocument(id: string): Promise<{deleted: boolean}>;
-  previewIndexRebuild(): Promise<IndexPreview>;
-  rebuildIndex(input: {previewId?: string}): Promise<{generationId: string}>;
+  previewIndexRebuild(input?: {force?: boolean}): Promise<IndexPreview>;
+  rebuildIndex(input: {previewId?: string; force?: boolean}): Promise<{generationId: string}>;
+  indexProgress(): Promise<IndexProgress>;
   cancelIndexRebuild(): Promise<EmbeddingProviderStatus>;
   searchLibrary(input: {query: string; packageId?: string; documentVersionIds?: string[]}): Promise<Citation[]>;
   listPackages(): Promise<InterviewPackage[]>;

@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {
   Citation, DocKind, DocumentSummary, EmbeddingProviderStatus, InterviewPackage,
 } from '@shida/contracts';
-import type {IndexPreview} from '../bridge';
+import type {IndexPreview, IndexProgress} from '../bridge';
 import {ModelDownload} from './ModelDownload';
 import {Evidence, kinds, retrieval, useOperation} from './InterviewFields';
 import {StealthSelect} from './StealthSelect';
@@ -74,7 +74,8 @@ function Preview({preview, confirm, cancel}: {preview: IndexPreview; confirm: ()
     <h2>确认云端向量外发</h2>
     <p>目标：{preview.provider} · {preview.model}</p>
     <p>已授权外发：{preview.authorizedDocuments.map(d => d.title).join('、') || '无'}</p>
-    <p>预计 {preview.estimatedChars} 字 · {preview.estimatedChunks} 条向量输入（含独立问题）</p>
+    <p>{preview.force ? '强制全量重建' : '增量更新'} · 可复用 {preview.reusedChunks ?? 0} 块</p>
+    <p>预计新算 {preview.estimatedChars} 字 · {preview.estimatedChunks} 条向量输入（含独立问题）</p>
     <p>仅限本地，不会外发：{preview.localOnlyDocuments.map(d => d.title).join('、') || '无'}</p>
     <p className="warning">{preview.warning}</p>
     <div className="row"><button onClick={cancel}>返回</button>
@@ -98,6 +99,8 @@ export function LibraryPage() {
   const [title, name] = useState('');
   const [text, paste] = useState('');
   const [generation, watch] = useState('');
+  const [progress, setProgress] = useState<IndexProgress>();
+  const [revision, reloadProgress] = useState(0);
   const [ai, enableAi] = useState(false);
   const [pendingFile, reviewFile] = useState<DocumentSummary>();
   // 离页再回来时本地轮询句柄已消失，仍应允许取消由 Core 管理的重建。
@@ -116,33 +119,45 @@ export function LibraryPage() {
     void run(async () => { if (!(await refresh()).length) show('导入资料'); });
   }, [api]);
   useEffect(() => {
-    if (!generation) return;
     let live = true;
-    // 服务端目前只公开生效代，轮询限时，不把失败或取消的代误报成就绪。
-    let polls = 0;
-    const timer = setInterval(() => {
-      if (++polls > 60) {
-        watch('');
-        setMessage('尚未检测到新索引，请稍后刷新或检查模型配置。');
-        return;
-      }
-      void api.embeddingStatus().then(next => {
+    let timer: ReturnType<typeof setTimeout>;
+    // 进入页面时也读取一次，重新接管离页期间仍在运行的任务。
+    async function poll() {
+      try {
+        const next = await api.indexProgress();
         if (!live) return;
-        setStatus(next);
-        if (next.indexGenerationId === generation) {
-          watch('');
-          setMessage('向量索引已切换至新代。');
-          void api.listDocuments().then(setDocs).catch(() => setMessage('请刷新资料列表。'));
+        setProgress(next);
+        if (next.status === 'building') {
+          if (next.generationId !== generation) watch(next.generationId ?? '');
+          else timer = setTimeout(poll, 750);
+          return;
         }
-      }).catch(() => { if (live) watch(''); });
-    }, 2000);
-    return () => { live = false; clearInterval(timer); };
-  }, [api, generation]);
-  async function rebuild(previewId?: string) {
+        if (generation) {
+          const [rows, provider] = await Promise.all([api.listDocuments(), api.embeddingStatus()]);
+          if (!live) return;
+          setDocs(rows);
+          setStatus(provider);
+          watch('');
+        }
+      } catch {
+        if (!live) return;
+        setMessage('暂时无法获取索引状态，请稍后刷新。');
+        if (generation) timer = setTimeout(poll, 2000);
+      }
+    }
+    void poll();
+    return () => { live = false; clearTimeout(timer); };
+  }, [api, generation, revision]);
+  async function rebuild(force: boolean, previewId?: string) {
     setPreview(undefined);
-    const result = await api.rebuildIndex(previewId ? {previewId} : {});
+    const result = await api.rebuildIndex(previewId ? {previewId, force} : {force});
+    setProgress(undefined);
     watch(result.generationId);
-    return '已提交重建；完成前仍使用原有索引。';
+  }
+  async function startIndex(force: boolean) {
+    if (status?.mode === 'local') return rebuild(force);
+    const ticket = await api.previewIndexRebuild({force});
+    setPreview({...ticket, force});
   }
   function ingest(file: boolean) {
     void run(async () => {
@@ -176,7 +191,7 @@ export function LibraryPage() {
     });
   }
   function modify(action: () => Promise<unknown>) {
-    void run(async () => { await action(); watch(''); await refresh(); });
+    void run(async () => { await action(); await refresh(); reloadProgress(n => n + 1); });
   }
   function changeSection(next: Section) {
     enableAi(false);
@@ -216,6 +231,7 @@ export function LibraryPage() {
       <div className="spacer"/>
       <button disabled={busy} onClick={() => void run(async () => {
         await Promise.all([refresh(), reading.reloadModel()]);
+        reloadProgress(n => n + 1);
       })}>刷新</button>
     </div>
     <div className="library-tabs">
@@ -271,21 +287,25 @@ export function LibraryPage() {
       {section === '向量索引' && <article className="panel"><h2>{retrieval(status)}</h2>
         {status && <div className="row"><small>已索引 {status.indexedChunkCount} 块 · 待建 {status.pendingChunkCount} 块</small>
           <div className="spacer"/>
-          <button disabled={indexing || !!preview || status.mode === 'local' && !status.localModelReady}
-              onClick={() => void run(async () => {
-                if (status.mode === 'local') return rebuild();
-                setPreview(await api.previewIndexRebuild());
-              })}>重建向量索引</button>
+          {[false, true].map(force => <button key={String(force)}
+              disabled={indexing || !!preview || status.mode === 'local' && !status.localModelReady}
+              onClick={() => void run(() => startIndex(force))}>
+            {force ? '强制全量重建' : '更新索引'}
+          </button>)}
           {indexing && <button onClick={() => void run(async () => {
-            setPreview(undefined); watch(''); setStatus(await api.cancelIndexRebuild());
+            setStatus(await api.cancelIndexRebuild());
+            reloadProgress(n => n + 1);
             setDocs(await api.listDocuments());
-            return '已请求取消，保留可用索引。';
           })}>取消重建</button>}</div>}
+        {progress && progress.status !== 'idle' && <p role="status">
+          {{building: '正在建库', ready: '索引更新完成', cancelled: '已取消重建', failed: '索引更新失败'}[progress.status]}
+          {' · 已处理 '}{progress.processedChunks} / {progress.totalChunks} 块 · 复用 {progress.reusedChunks} 块 · 新算 {progress.computedChunks} 块
+        </p>}
         {status?.mode === 'local' && !status.localModelReady &&
           <ModelDownload ready={false} refresh={setStatus}/>}
         {status?.mode === 'cloud' && <small>云端向量 · {status.cloudEndpoint} · 试搜可能发送查询词。</small>}
         {preview && <Preview preview={preview} cancel={() => setPreview(undefined)}
-            confirm={() => void run(() => rebuild(preview.previewId))}/>}
+            confirm={() => void run(() => rebuild(!!preview.force, preview.previewId))}/>}
       </article>}
     </fieldset>
   </section>;

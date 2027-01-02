@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import math
 import sqlite3
 from array import array
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Literal
 from uuid import uuid4
 
 import httpx
@@ -19,6 +21,85 @@ from shida_core.rag.embeddings import (
     normalize,
 )
 from shida_core.storage.db import SQLiteWriter, now
+
+
+def _valid_blob(blob: bytes | None, dimension: int) -> bool:
+    """同时检查存储长度和数值，避免损坏的向量随代次传播。"""
+    if not isinstance(blob, bytes) or len(blob) != dimension * 4:
+        return False
+    values = array("f", blob)
+    return any(values) and all(map(math.isfinite, values))
+
+
+class _Reuse:
+    """单次预览或构建的查找器，仅在跨分块匹配时建立内容到来源的映射。"""
+
+    def __init__(self, db: sqlite3.Connection, generation: str | None,
+                 dimension: int, cloud: bool) -> None:
+        self.db = db
+        self.generation = generation if dimension > 0 else None
+        self.dimension = dimension
+        self.cloud = cloud
+        self.sources: dict[tuple[str, str], list[str]] | None = None
+
+    def find(self, row: sqlite3.Row) -> tuple[bytes, bytes | None] | None:
+        """同一不可变分块优先，跨版本时正文和问题必须同时完全相同。"""
+        if not self.generation:
+            return None
+        _, chunk_id, text, question = row
+        pair = self._read(chunk_id, bool(question))
+        if pair:
+            return pair
+        # 同标识已有成员却校验失败时，必须重算，不能由同内容副本掩盖损坏。
+        if self.db.execute(
+            "SELECT 1 FROM index_members WHERE generation_id=? AND chunk_id=?",
+            (self.generation, chunk_id),
+        ).fetchone():
+            return None
+        if self.sources is None:
+            self.sources = {}
+            for source, body, prompt in self.db.execute(
+                "SELECT i.chunk_id,coalesce(x.embedding_text,c.text),coalesce(x.question,'') "
+                "FROM index_members i JOIN chunks c USING(chunk_id) "
+                "JOIN document_versions v USING(version_id) JOIN documents d USING(document_id) "
+                "LEFT JOIN chunk_context x USING(chunk_id) WHERE i.generation_id=? "
+                "AND v.parse_status!='revoked' AND d.deleted=0 AND (?=0 OR d.cloud_consent=1)",
+                (self.generation, self.cloud),
+            ):
+                self.sources.setdefault((body, prompt), []).append(source)
+        for source in self.sources.get((text, question or ""), []):
+            if source != chunk_id and (pair := self._read(source, bool(question))):
+                return pair
+        return None
+
+    def _read(self, source: str, question: bool) -> tuple[bytes, bytes | None] | None:
+        """映射只保存候选标识，读取时重新检查来源授权和成对向量。"""
+        row = self.db.execute(
+            "SELECT i.vector_blob,q.vector_blob FROM index_members i "
+            "JOIN chunks c USING(chunk_id) JOIN document_versions v USING(version_id) "
+            "JOIN documents d USING(document_id) "
+            "LEFT JOIN question_vectors q USING(generation_id,chunk_id) "
+            "WHERE i.generation_id=? AND i.chunk_id=? AND v.parse_status!='revoked' "
+            "AND d.deleted=0 AND (?=0 OR d.cloud_consent=1)",
+            (self.generation, source, self.cloud),
+        ).fetchone()
+        if not row or not _valid_blob(row[0], self.dimension):
+            return None
+        if question and not _valid_blob(row[1], self.dimension):
+            return None
+        return row[0], row[1] if question else None
+
+
+class IndexProgress(m.WireModel):
+    """仅记录最近一代的已提交分块，正文与独立问题合计为一块。"""
+
+    generation_id: str | None = None
+    status: Literal["idle", "building", "ready", "cancelled", "failed"] = "idle"
+    force: bool = False
+    total_chunks: int = 0
+    processed_chunks: int = 0
+    reused_chunks: int = 0
+    computed_chunks: int = 0
 
 
 class VectorIndex:
@@ -35,8 +116,8 @@ class VectorIndex:
         self._retired: list[CloudOpenAiEmbedding] = []
         self.job: asyncio.Task[None] | None = None
         self.building: str | None = None
-        self._ticket: str | None = None
-        self._versions: list[str] = []
+        self.progress = IndexProgress()
+        self._ticket: tuple[str, bool, tuple[str, ...]] | None = None
         self._building_versions: set[str] = set()
 
     def is_building(self, version_id: str) -> bool:
@@ -132,23 +213,42 @@ class VectorIndex:
             pending_chunk_count=total - indexed,
         )
 
-    def preview_rebuild(self, documents: list[m.DocumentSummary]) -> dict:
+    def _reuse(self, force: bool) -> _Reuse:
+        """仅允许读取当前完整指纹对应的就绪代。"""
+        fp = self.adapter.fingerprint
+        return _Reuse(self.store.db, None if force else self.active(),
+                      fp.dimension, fp.mode == "cloud")
+
+    def preview_rebuild(
+        self, documents: list[m.DocumentSummary], *, force: bool = False
+    ) -> dict:
         """第一步：冻结清单和目的地，仅估算，不请求云模型（包括维度探测）。"""
-        self._ticket = uuid4().hex
+        ticket = uuid4().hex
         live = [d for d in documents if d.parse_status != "revoked"]
         cloud = self.adapter.fingerprint.mode == "cloud"
         selected = [d for d in live if not cloud or d.cloud_consent]
-        self._versions = [d.version_id for d in selected]
+        versions = tuple(d.version_id for d in selected)
+        reuse = self._reuse(force)
+        estimated = requests = reused = 0
         # 重叠上下文、重复表头也会计费，应按实际将发送的分块估算，而非原文件长度。
-        estimated, requests = self.store.db.execute(
-            "SELECT coalesce(sum(length(coalesce(x.embedding_text,c.text)) + "
-            "length(coalesce(x.question,''))),0),count(*)+count(nullif(x.question,'')) "
+        for row in self.store.db.execute(
+            "SELECT c.rowid,c.chunk_id,coalesce(x.embedding_text,c.text),x.question "
             "FROM chunks c LEFT JOIN chunk_context x USING(chunk_id) "
-            "WHERE c.version_id IN (SELECT value FROM json_each(?))",
-            (json.dumps(self._versions),),
-        ).fetchone()
+            "JOIN document_versions v USING(version_id) JOIN documents d USING(document_id) "
+            "WHERE c.version_id IN (SELECT value FROM json_each(?)) "
+            "AND v.parse_status!='revoked' AND d.deleted=0 AND (?=0 OR d.cloud_consent=1)",
+            (json.dumps(versions), cloud),
+        ):
+            if reuse.find(row):
+                reused += 1
+            else:
+                estimated += len(row[2]) + len(row[3] or "")
+                requests += 1 + bool(row[3])
+        self._ticket = (ticket, force, versions)
         return {
-            "previewId": self._ticket,
+            "previewId": ticket,
+            "force": force,
+            "reusedChunks": reused,
             "mode": self.adapter.fingerprint.mode,
             "provider": self.adapter.fingerprint.provider,
             "model": self.adapter.fingerprint.model,
@@ -164,7 +264,7 @@ class VectorIndex:
             else "仅本机处理",
         }
 
-    def rebuild_index(self, preview_id: str | None = None) -> str:
+    def rebuild_index(self, preview_id: str | None = None, *, force: bool = False) -> str:
         """第二步：一次性票据确认，集合只能缩小，不能因预览后新增文档而扩大。"""
         if self.building:
             raise m.CommandError(m.ErrorCode.CONFLICT, "已有索引正在构建")
@@ -175,14 +275,14 @@ class VectorIndex:
                 m.ErrorCode.CONFLICT, "本地模型未就绪，仅全文检索"
             )
         if fp.mode == "cloud" and (
-            not preview_id or preview_id != self._ticket
+            not self._ticket or (preview_id, force) != self._ticket[:2]
         ):
             raise m.CommandError(
                 m.ErrorCode.CONFLICT, "请先预览并确认本次云端重建"
             )
         versions = (
-            self._versions
-            if fp.mode == "cloud"
+            list(self._ticket[2])
+            if fp.mode == "cloud" and self._ticket
             else [
                 row[0]
                 for row in self.store.db.execute(
@@ -194,14 +294,24 @@ class VectorIndex:
         if not versions:
             raise m.CommandError(m.ErrorCode.CONFLICT, "没有可建库的授权资料")
         generation = uuid4().hex
+        total = self.store.db.execute(
+            "SELECT count(*) FROM chunks c JOIN document_versions v USING(version_id) "
+            "JOIN documents d USING(document_id) "
+            "WHERE c.version_id IN (SELECT value FROM json_each(?)) "
+            "AND v.parse_status!='revoked' AND d.deleted=0 AND (?=0 OR d.cloud_consent=1)",
+            (json.dumps(versions), fp.mode == "cloud"),
+        ).fetchone()[0]
         self.store.db.execute(
             "INSERT INTO index_generations VALUES (?,?,?,?,?,?,?,'building',?)",
             (generation, *fp.key(), now()),
         )
         self.building = generation
+        self.progress = IndexProgress(
+            generation_id=generation, status="building", force=force, total_chunks=total
+        )
         self._building_versions = set(versions)
         self.job = asyncio.create_task(
-            self._build(generation, adapter, versions)
+            self._build(generation, adapter, versions, force=force)
         )
         return generation
 
@@ -219,7 +329,7 @@ class VectorIndex:
             "(SELECT generation_id FROM index_generations WHERE status NOT IN ('ready','building'))"
         )
 
-    def _end(self, generation: str, status: str) -> None:
+    def _end(self, generation: str, status: Literal["cancelled", "failed"]) -> None:
         """迟到的任务不能发布索引，也不能清除后继任务的句柄。"""
         if generation != self.building:
             return
@@ -229,18 +339,20 @@ class VectorIndex:
                 (status, generation),
             )
             self._collect()
+        self.progress.status = status
         self.building = None
         self._building_versions.clear()
 
     async def _build(
-        self, generation: str, adapter: EmbeddingAdapter, versions: list[str]
+        self, generation: str, adapter: EmbeddingAdapter, versions: list[str],
+        *, force: bool = False,
     ) -> None:
         """逐块重验授权；不跨 await 持有读游标或写事务，整代成功后一次性切换。"""
         db = self.store.db
         fp = adapter.fingerprint
-        processed = 0
         try:
-            cloud = isinstance(adapter, CloudOpenAiEmbedding)
+            cloud = fp.mode == "cloud"
+            reuse = self._reuse(force)
             cursor = 0
             scope = json.dumps(versions)
             while True:
@@ -262,7 +374,12 @@ class VectorIndex:
                 # 问题和正文分别编码，仍以 16 条输入为云端上限，避免超出预览范围。
                 inputs = []
                 batch = []
+                reused = {}
                 for row in rows:
+                    if pair := reuse.find(row):
+                        reused[row[1]] = pair
+                        batch.append(row)
+                        continue
                     if cloud and len(inputs) + 1 + bool(row[3]) > 16:
                         break
                     batch.append(row)
@@ -271,9 +388,10 @@ class VectorIndex:
                         inputs.append(row[3])
                 rows = batch
                 cursor = rows[-1][0]
-                if isinstance(adapter, CloudOpenAiEmbedding):
+                vectors: list[list[float]] = []
+                if inputs and isinstance(adapter, CloudOpenAiEmbedding):
                     vectors = await adapter.embed_batch(inputs)
-                else:
+                elif inputs:
                     vectors = [await adapter.embed(text) for text in inputs]
                 if generation != self.building:
                     return
@@ -294,21 +412,32 @@ class VectorIndex:
                     output = iter(vectors)
                     for row in rows:
                         chunk_id = row[1]
-                        vector = normalize(next(output), fp.dimension)
-                        if not fp.dimension:
-                            fp = replace(fp, dimension=len(vector))
+                        if chunk_id in reused:
+                            body, question = reused[chunk_id]
+                        else:
+                            vector = normalize(next(output), fp.dimension)
+                            if not fp.dimension:
+                                fp = replace(fp, dimension=len(vector))
+                            body = array("f", vector).tobytes()
+                            question = None
+                            if row[3]:
+                                question = array(
+                                    "f", normalize(next(output), fp.dimension)
+                                ).tobytes()
                         db.execute(
                             "INSERT INTO index_members VALUES(?,?,?)",
-                            (generation, chunk_id, array("f", vector).tobytes()),
+                            (generation, chunk_id, body),
                         )
-                        if row[3]:
-                            question = normalize(next(output), fp.dimension)
+                        if question is not None:
                             db.execute(
                                 "INSERT INTO question_vectors VALUES(?,?,?)",
-                                (generation, chunk_id, array("f", question).tobytes()),
+                                (generation, chunk_id, question),
                             )
-                        processed += 1
-            if not processed:
+                # 提交后再发布整批计数，事务回滚时保留上一次成功的进度。
+                self.progress.processed_chunks += len(rows)
+                self.progress.reused_chunks += len(reused)
+                self.progress.computed_chunks += len(rows) - len(reused)
+            if not self.progress.processed_chunks:
                 raise ValueError("无可用分块")
             with self.store.transaction():
                 db.execute(
@@ -324,6 +453,7 @@ class VectorIndex:
                 )
                 self._collect()
             adapter.fingerprint = fp
+            self.progress.status = "ready"
             self.invalidate()
             self.building = None
             self._building_versions.clear()

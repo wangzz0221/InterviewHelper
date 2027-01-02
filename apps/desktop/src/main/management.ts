@@ -103,8 +103,9 @@ export function resources(request: Request): Resources {
       request(resource(documents, documentId) + '/consent', {cloudConsent}, 'PATCH'),
     revokeDocument: id => request(resource(documents, id) + '/revoke', {}),
     deleteDocument: id => request(resource(documents, id), undefined, 'DELETE'),
-    previewIndexRebuild: () => request('/library/index/preview', {}),
-    rebuildIndex: ({previewId}) => request('/library/index/rebuild', {previewId}),
+    previewIndexRebuild: ({force} = {}) => request('/library/index/preview', {force}),
+    rebuildIndex: ({previewId, force}) => request('/library/index/rebuild', {previewId, force}),
+    indexProgress: () => request('/library/index/progress'),
     cancelIndexRebuild: async () => publicEmbedding(await request('/library/index/cancel', {})),
     searchLibrary: ({query, packageId, documentVersionIds}) =>
       request('/library/search', {query, packageId, documentVersionIds}),

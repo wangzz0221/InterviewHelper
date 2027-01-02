@@ -238,6 +238,7 @@ export function registerIpc(contents: WebContents, url: string, windows: WindowM
   handle('library:consent', api.setDocumentConsent);
   handle('library:revoke', api.revokeDocument);
   handle('library:delete', api.deleteDocument);
+  handle('library:progress', api.indexProgress);
   handle('library:preview', api.previewIndexRebuild);
   handle('library:rebuild', api.rebuildIndex);
   handle('library:cancel', api.cancelIndexRebuild);

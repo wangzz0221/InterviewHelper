@@ -56,7 +56,7 @@ it('RAG-06 文件与粘贴入库、试搜、两步授权和撤销不扩大范围
   vi.mocked(api.pickAndImportDocument).mockResolvedValue(local);
   vi.mocked(api.previewIndexRebuild).mockResolvedValue({previewId: 'ticket', mode: 'cloud',
     provider: 'https://embed.invalid', model: 'e', authorizedDocuments: [doc],
-    localOnlyDocuments: [local], estimatedChars: 321, estimatedChunks: 1, warning: '可能产生费用'});
+    localOnlyDocuments: [local], reusedChunks: 2, estimatedChars: 321, estimatedChunks: 1, warning: '可能产生费用'});
   vi.mocked(api.rebuildIndex).mockResolvedValue({generationId: 'g'});
   vi.mocked(api.searchLibrary).mockResolvedValue([citation]);
   fireEvent.click(await screen.findByText('知识库'));
@@ -74,15 +74,39 @@ it('RAG-06 文件与粘贴入库、试搜、两步授权和撤销不扩大范围
   change('查询词', '召回率'); click('试搜');
   await screen.findByText('召回率提升 9%');
   expect(api.searchLibrary).toHaveBeenCalledWith({query: '召回率', documentVersionIds: ['v', 'v2']});
-  click('向量索引'); click('重建向量索引');
+  click('向量索引'); click('更新索引');
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText(/已授权外发：项目手册/)).toBeTruthy();
   expect(dialog.getByText(/仅限本地.*本地笔记/)).toBeTruthy();
   expect(dialog.getByText(/321 字/)).toBeTruthy();
+  expect(dialog.getByText(/增量更新.*可复用 2 块/)).toBeTruthy();
+  expect(api.previewIndexRebuild).toHaveBeenCalledWith({force: false});
+  const counts = {generationId: 'g', force: false, totalChunks: 3, reusedChunks: 2};
+  vi.mocked(api.indexProgress)
+      .mockResolvedValueOnce({...counts, status: 'building', processedChunks: 2, computedChunks: 0})
+      .mockResolvedValue({...counts, status: 'ready', processedChunks: 3, computedChunks: 1});
   expect(api.rebuildIndex).not.toHaveBeenCalled();
   click('确认外发并重建');
-  expect(api.rebuildIndex).toHaveBeenCalledWith({previewId: 'ticket'});
-  await screen.findByText(/已提交重建/);
+  expect(api.rebuildIndex).toHaveBeenCalledWith({previewId: 'ticket', force: false});
+  await screen.findByText(/正在建库.*已处理 2 \/ 3 块.*复用 2 块.*新算 0 块/);
+  await screen.findByText(/索引更新完成.*已处理 3 \/ 3 块.*新算 1 块/, {}, {timeout: 3000});
+  await ready('强制全量重建');
+  vi.mocked(api.previewIndexRebuild).mockResolvedValue({previewId: 'full', mode: 'cloud',
+    provider: 'https://embed.invalid', model: 'e', authorizedDocuments: [doc], force: true,
+    localOnlyDocuments: [local], reusedChunks: 0, estimatedChars: 900, estimatedChunks: 3, warning: '可能产生费用'});
+  click('强制全量重建');
+  const full = within(await screen.findByRole('dialog'));
+  expect(full.getByText(/强制全量重建.*可复用 0 块/)).toBeTruthy();
+  expect(full.getByText(/预计新算 900 字.*3 条向量输入/)).toBeTruthy();
+  expect(api.previewIndexRebuild).toHaveBeenLastCalledWith({force: true});
+  expect(api.rebuildIndex).toHaveBeenCalledTimes(1);
+  vi.mocked(api.rebuildIndex).mockResolvedValue({generationId: 'g2'});
+  vi.mocked(api.indexProgress).mockResolvedValue({...counts, generationId: 'g2', force: true,
+    status: 'failed', reusedChunks: 0, processedChunks: 0, computedChunks: 0});
+  click('确认外发并重建');
+  expect(api.rebuildIndex).toHaveBeenLastCalledWith({previewId: 'full', force: true});
+  await screen.findByText(/索引更新失败/);
+  await ready('更新索引');
   vi.mocked(api.listDocuments).mockResolvedValue([{...doc, parseStatus: 'revoked'}, local]);
   click('我的资料');
   fireEvent.click(within(screen.getByRole('group', {name: '资料列表'})).getByText('项目手册'));
@@ -336,10 +360,10 @@ it('知识库快捷下载就绪后允许重建，绝不自行发起下载或建�
   await ready('向量索引'); click('向量索引');
   await ready('一键下载本地向量模型');
   expect(api.startModelDownload).not.toHaveBeenCalled();
-  expect(button('重建向量索引').matches(':disabled')).toBe(true);
+  expect(button('更新索引').matches(':disabled')).toBe(true);
   vi.mocked(api.embeddingStatus).mockResolvedValue({...local, localModelReady: true});
   click('一键下载本地向量模型');
-  await ready('重建向量索引');
+  await ready('更新索引');
   expect(api.rebuildIndex).not.toHaveBeenCalled();
 });
 
@@ -485,9 +509,9 @@ it('打开已有建库任务时可以直接取消，结束后恢复本地重建'
   vi.mocked(api.cancelIndexRebuild).mockResolvedValue(local);
   fireEvent.click(await screen.findByText('知识库'));
   await ready('向量索引'); click('向量索引');
-  expect(button('重建向量索引').matches(':disabled')).toBe(true);
+  expect(button('更新索引').matches(':disabled')).toBe(true);
   click('取消重建');
-  await ready('重建向量索引');
+  await ready('更新索引');
   expect(api.cancelIndexRebuild).toHaveBeenCalledOnce();
   expect(screen.queryByText('取消重建')).toBeNull();
 });
