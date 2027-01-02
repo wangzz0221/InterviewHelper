@@ -36,7 +36,10 @@ def test_chat(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     data = {
         "company": 1, "role": "开发", "jdSummary": "字" * 2100,
         "cleanJd": "文" * 33000, "codeLanguage": "shell",
-        "suggestedTerms": [" Go\n", {"term": "go"}, None, "x" * 65, {"term": "RAG"}],
+        "suggestedTerms": [
+            " Go\n", "Python", "Redis", "分布式系统", {"term": "GRPO\n"},
+            {"term": "grpo"}, None, "x" * 65, {"term": "RAG"}, {"term": "trajectory"},
+        ],
     }
     providers.return_value.complete = AsyncMock(return_value="```json\n" + json.dumps(data) + "\n```")
     response = client.post(_URL, json={"text": "</jd>"})
@@ -45,7 +48,7 @@ def test_chat(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     result = response.json()
     assert result["role"] == "开发" and result["company"] == result["codeLanguage"] == ""
     assert len(result["jdSummary"]) == 2000 and len(result["cleanJd"]) == 32768
-    assert [t["term"] for t in result["suggestedTerms"]] == ["Go", "RAG"]
+    assert [t["term"] for t in result["suggestedTerms"]] == ["GRPO", "RAG", "trajectory"]
 
 
 @pytest.mark.parametrize("mode", ["ok", "missing", "invalid", "error"])

@@ -1,12 +1,17 @@
-/** 图文只保留在当前包的导入区，提取与修改草稿分开确认。 */
+/** 图文仅保留在当前包的导入区，提取后直接对应填入草稿，并支持单步撤销。 */
 import {useEffect, useRef, useState} from 'react';
-import type {LlmProviderStatus} from '@shida/contracts';
-import type {ExtractedPackageDraft} from '../bridge';
+import type {InterviewPackage} from '@shida/contracts';
+import {isCommonGlossaryTerm} from '../glossaryPresets';
 import type {EditorProps} from './PackageEditor';
 
 interface Shot {
   dataBase64: string;
   thumbnail: HTMLCanvasElement;
+}
+
+interface UndoState {
+  prev: Partial<InterviewPackage>;
+  summary: string;
 }
 
 /** 异步任务可能仍持有旧数组，主动解除对编码串与画布像素的引用。 */
@@ -40,96 +45,28 @@ async function compress(file: File): Promise<Shot> {
   }
 }
 
-const fields = [
-  ['name', 'suggestedName', '建议包名'], ['company', 'company', '公司'],
-  ['role', 'role', '岗位'], ['level', 'level', '级别'],
-  ['jdSummary', 'jdSummary', '精简岗位画像'], ['rawJd', 'cleanJd', '完整 JD'],
-  ['codeLanguage', 'codeLanguage', '默认代码语言'],
+const fieldMappings = [
+  ['name', 'suggestedName'],
+  ['company', 'company'],
+  ['role', 'role'],
+  ['level', 'level'],
+  ['jdSummary', 'jdSummary'],
+  ['rawJd', 'cleanJd'],
+  ['codeLanguage', 'codeLanguage'],
 ] as const;
-
-function Preview({pkg, patch, draft, reset}: EditorProps & {
-  draft: ExtractedPackageDraft; reset: () => void;
-}) {
-  const [selected, setSelected] = useState(new Set<string>());
-  const [replace, setReplace] = useState(false);
-  const glossary = pkg.glossary ?? [];
-  const known = new Set(glossary.map(item => item.term.toLowerCase()));
-  const terms = draft.suggestedTerms.filter(({term}) => {
-    const key = term.toLowerCase();
-    if (known.has(key)) return false;
-    known.add(key);
-    return true;
-  });
-  const additions = terms.filter(item => selected.has('term:' + item.term));
-  const overflow = additions.length + glossary.length > 120;
-  function check(key: string, label: string) {
-    return <label className="row"><input type="checkbox" checked={selected.has(key)}
-        onChange={e => {
-          const next = new Set(selected);
-          if (e.target.checked) next.add(key);
-          else next.delete(key);
-          setSelected(next);
-        }}/>{label}</label>;
-  }
-  function apply() {
-    const changes: Partial<EditorProps['pkg']> = {};
-    for (const [key, source] of fields) {
-      if (!selected.has(key)) continue;
-      changes[key] = key === 'rawJd' && !replace && pkg.rawJd ?
-        pkg.rawJd + '\n\n' + draft.cleanJd : draft[source];
-    }
-    if (additions.length) changes.glossary = [...glossary, ...additions];
-    patch(changes);
-    reset();
-  }
-  return <div className="inset">
-    <strong>差异预览 · 仅勾选项写入草稿</strong>
-    {fields.map(([key, source, label]) => draft[source] && <div key={key}>
-      {check(key, label)}
-      <div className="fields">
-        <label>当前<textarea readOnly value={pkg[key] ?? ''}/></label>
-        <label>建议<textarea readOnly value={draft[source]}/></label>
-      </div>
-      {key === 'rawJd' && <div className="row">{['追加', '替换'].map((name, i) =>
-        <label key={name}><input type="radio" name="jdMode" checked={replace === !!i}
-            onChange={() => setReplace(!!i)}/>{name}</label>)}</div>}
-    </div>)}
-    <div className="row" style={{flexWrap: 'wrap'}}>
-      {terms.map(({term, note}) => <span className="inset" key={term} style={{borderRadius: 20}}>
-        {check('term:' + term, term)}{note && <small>{note}</small>}</span>)}
-    </div>
-    {overflow && <small>术语总数不能超过 120 条，请减少选择</small>}
-    <button className="primary" disabled={!selected.size || overflow} onClick={apply}>应用所选</button>
-  </div>;
-}
-
-function destination(status?: LlmProviderStatus): string {
-  if (!status?.configured || !status.model) return '';
-  try {
-    return new URL(status.baseUrl).host + ' · ' + status.model;
-  } catch {
-    return '';
-  }
-}
 
 export function PackageImport({pkg, patch}: EditorProps) {
   const [text, setText] = useState('');
   const [shots, setShots] = useState<Shot[]>([]);
-  const [draft, setDraft] = useState<ExtractedPackageDraft>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [target, setTarget] = useState<LlmProviderStatus>();
+  const [undoState, setUndoState] = useState<UndoState>();
   const generation = useRef(0);
+  const held = useRef<Shot[]>([]);
   const visual = shots.length > 0;
   const kind = visual ? '视觉模型' : '回答模型';
   const lookup = () => visual ? window.shida.visionStatus() : window.shida.llmStatus();
-  useEffect(() => {
-    let active = true;
-    setTarget(undefined);
-    void lookup().then(value => { if (active) setTarget(value); }).catch(() => {});
-    return () => { active = false; };
-  }, [visual]);
-  const held = useRef<Shot[]>([]);
+
   useEffect(() => () => {
     generation.current++;
     release(held.current);
@@ -145,13 +82,19 @@ export function PackageImport({pkg, patch}: EditorProps) {
     generation.current++;
     updateShots([]);
     setText('');
-    setDraft(undefined);
     setBusy(false);
     setError('');
+    setUndoState(undefined);
+  }
+
+  function undo() {
+    if (!undoState) return;
+    patch(undoState.prev);
+    setUndoState(undefined);
   }
 
   async function add(files: File[]) {
-    if (busy || draft || !files.length) return;
+    if (busy || !files.length) return;
     if (shots.length + files.length > 4) return setError('最多添加 4 张截图');
     if (files.some(file => !/^image\/(png|jpeg|webp)$/.test(file.type))) {
       return setError('仅支持 PNG、JPEG、WebP');
@@ -180,18 +123,61 @@ export function PackageImport({pkg, patch}: EditorProps) {
     const id = ++generation.current;
     setBusy(true);
     setError('');
+    setUndoState(undefined);
     try {
       const current = await lookup();
       if (id !== generation.current) return;
-      if (!current.configured || current.baseUrl !== target?.baseUrl || current.model !== target.model) {
-        setTarget(current);
-        return setError('模型设置已变化，请核对后重新提取');
+      if (!current.configured) {
+        return setError('请先在设置中配置' + kind);
       }
-      const result = await window.shida.extractPackage({text,
-        images: shots.map(({dataBase64}) => ({mimeType: 'image/jpeg', dataBase64}))});
+      const result = await window.shida.extractPackage({
+        text,
+        images: shots.map(({dataBase64}) => ({mimeType: 'image/jpeg', dataBase64})),
+      });
       if (id !== generation.current) return;
-      if (fields.some(([, source]) => result[source]) || result.suggestedTerms.length) setDraft(result);
-      else setError('未提取到岗位信息，请补充文字或截图');
+
+      // 提取结果直接写入未保存的内存草稿，并记录原值以便单步撤销。
+      const changes: Partial<InterviewPackage> = {};
+      const prev: Partial<InterviewPackage> = {};
+      let fieldCount = 0;
+      for (const [key, source] of fieldMappings) {
+        const value = result[source]?.trim() ?? '';
+        if (!value) continue;
+        prev[key] = pkg[key];
+        changes[key] = key === 'rawJd' && pkg.rawJd.trim() ?
+          pkg.rawJd + '\n\n' + value : value;
+        fieldCount++;
+      }
+
+      const glossary = pkg.glossary ?? [];
+      const known = new Set(glossary.map(item => item.term.toLowerCase()));
+      const added: NonNullable<InterviewPackage['glossary']> = [];
+      for (const item of result.suggestedTerms) {
+        const term = item.term.trim();
+        const key = term.toLowerCase();
+        if (!term || isCommonGlossaryTerm(term) || known.has(key)) continue;
+        if (glossary.length + added.length >= 120) break;
+        known.add(key);
+        added.push(item.note ? {term, note: item.note} : {term});
+      }
+      if (added.length) {
+        prev.glossary = glossary;
+        changes.glossary = [...glossary, ...added];
+      }
+
+      if (!fieldCount && !added.length) {
+        return setError('未提取到新的岗位信息，请补充文字或截图');
+      }
+
+      const parts = [
+        fieldCount ? `已自动填入 ${fieldCount} 项岗位信息` : '',
+        added.length ? `新增 ${added.length} 个专业术语` : '',
+      ].filter(Boolean);
+      patch(changes);
+      // 填入草稿后立即清空输入与截图，释放编码串和画布内存。
+      updateShots([]);
+      setText('');
+      setUndoState({prev, summary: `${parts.join('，')}（未保存）`});
     } catch {
       if (id === generation.current) setError('岗位提取失败，请检查模型配置或输入后重试');
     } finally {
@@ -199,9 +185,7 @@ export function PackageImport({pkg, patch}: EditorProps) {
     }
   }
 
-  const locked = busy || !!draft;
-  const label = destination(target);
-  return <section className="inset" aria-label="快速导入" tabIndex={0}
+  return <section className="inset pack-import" aria-label="快速导入" tabIndex={0}
       onDragOver={e => e.preventDefault()}
       onDrop={e => { e.preventDefault(); void add(Array.from(e.dataTransfer.files)); }}
       onPaste={e => {
@@ -209,32 +193,36 @@ export function PackageImport({pkg, patch}: EditorProps) {
         e.preventDefault();
         void add(Array.from(e.clipboardData.files));
       }}>
-    <strong>快速导入 · {shots.length}/4</strong>
-    <label>上传截图，也可拖入或 Ctrl+V 粘贴
-      <input type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={locked}
-          onChange={e => {
-            void add(Array.from(e.target.files ?? []));
-            e.target.value = '';
-          }}/>
-    </label>
-    <div className="row" style={{flexWrap: 'wrap'}}>
-      {shots.map((shot, index) => <button key={index} disabled={locked}
+    <strong>快速导入</strong>
+    <textarea aria-label="岗位文字" rows={2} maxLength={32768}
+        placeholder="粘贴岗位文字，或拖入 / Ctrl+V 粘贴截图"
+        disabled={busy} value={text} onChange={e => setText(e.target.value)}/>
+    {shots.length > 0 && <div className="row pack-import-shots">
+      {shots.map((shot, index) => <button type="button" key={index} disabled={busy}
           aria-label={'移除截图 ' + (index + 1)}
           onClick={() => updateShots(shots.filter(item => item !== shot))}>
         <canvas width={72} height={54} ref={node => {
           node?.getContext('2d')?.drawImage(shot.thumbnail, 0, 0);
         }}/> ×</button>)}
+    </div>}
+    <div className="row pack-import-actions">
+      <label className={'pack-upload-btn' + (busy ? ' is-disabled' : '')}>
+        上传截图{shots.length > 0 ? ` (${shots.length}/4)` : ''}
+        <input type="file" multiple accept="image/png,image/jpeg,image/webp" disabled={busy}
+            onChange={e => {
+              void add(Array.from(e.target.files ?? []));
+              e.target.value = '';
+            }}/>
+      </label>
+      {(busy || visual || text || error) && <button type="button" onClick={reset}>清空</button>}
+      <span className="spacer"/>
+      <button type="button" className="primary" disabled={busy || (!visual && !text.trim())}
+          onClick={extract}>{busy ? '正在提取…' : 'AI 一键提取'}</button>
     </div>
-    <textarea aria-label="岗位文字" rows={2} maxLength={32768} placeholder="粘贴岗位文字或截图"
-        disabled={locked} value={text} onChange={e => setText(e.target.value)}/>
-    <div className="row" style={{flexWrap: 'wrap'}}>
-      <button disabled={locked || !label || (!visual && !text.trim())}
-          onClick={extract}>AI 一键提取</button>
-      <small>{label ? '发送至' + kind + ' · ' + label : '请先在设置中配置' + kind}</small>
-      {(busy || visual || text || error) && <button onClick={reset}>取消导入</button>}
-    </div>
-    {busy && <small>正在处理…</small>}
     {error && <p role="alert">{error}</p>}
-    {draft && <Preview {...{pkg, patch, draft, reset}}/>}
+    {undoState && <div className="pack-import-feedback">
+      <small>{undoState.summary}</small>
+      <button type="button" onClick={undo}>撤销本次填入</button>
+    </div>}
   </section>;
 }

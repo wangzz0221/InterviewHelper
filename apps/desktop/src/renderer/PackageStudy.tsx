@@ -1,7 +1,7 @@
 /** 按考点归集练习，未匹配的历史题仍可独立复习。 */
 import {useState} from 'react';
 import type {InterviewPackage, LlmProviderStatus, PredictedQa} from '@shida/contracts';
-import {glossaryPresets} from '../glossaryPresets';
+import {glossaryPresets, isCommonGlossaryTerm} from '../glossaryPresets';
 import type {EditorProps} from './PackageEditor';
 
 const categories = {explicit: '明确要求', bonus: '加分项', inferred: '推断考点'};
@@ -25,7 +25,7 @@ function recommendations(pkg: InterviewPackage): string[] {
     for (const match of source.match(pattern) ?? []) {
       const term = match.replace(/[.]+$/, '');
       const key = term.toLowerCase();
-      if (term.length < 2 || known.has(key) || stop.has(key)) continue;
+      if (term.length < 2 || known.has(key) || stop.has(key) || isCommonGlossaryTerm(term)) continue;
       const found = counts.get(key);
       if (found) found.count++;
       else counts.set(key, {term: dictionary.get(key) ?? term, count: 1});

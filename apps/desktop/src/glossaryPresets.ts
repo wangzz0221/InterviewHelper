@@ -1,14 +1,33 @@
-/** 本地术语词包与拼写提示。建议只供参考，绝不自动替换用户输入。 */
+/** 本地术语词包、常见词过滤与拼写提示。建议只供参考，绝不自动替换用户输入。 */
 export const glossaryPresets: Record<string, string[]> = {
   'RL / 后训练': ['GRPO', 'PPO', 'DPO', 'OPD', 'RLHF', 'RLVR', 'SFT', 'LoRA',
     'Reward Model', 'Verifier', 'KL Penalty', 'Advantage', 'Rollout', 'PRM', 'ORM'],
-  'Agent / RAG': ['RAG', 'Agent', 'trajectory', 'harness', 'memory', 'MCP', 'ReAct',
+  'Agent / RAG': ['RAG', 'trajectory', 'harness', 'memory', 'MCP', 'ReAct',
     'Tool Calling', 'Sandbox', 'Reranker', 'Hybrid Search', 'BM25'],
   '大模型推理与训练 Infra': ['vLLM', 'SGLang', 'PagedAttention', 'KV Cache', 'FlashAttention',
-    'DeepSpeed', 'Megatron', 'FSDP', 'MoE', 'FP8', 'TTFT', 'TPOT', 'PyTorch'],
-  '后端与高并发': ['Redis', 'Kafka', 'MySQL', 'MVCC', 'Raft', 'gRPC', 'Kubernetes',
-    'Sharding', 'Idempotency'],
+    'DeepSpeed', 'Megatron', 'FSDP', 'MoE', 'FP8', 'TTFT', 'TPOT'],
+  '后端与高并发': ['MVCC', 'Raft', 'gRPC', 'Sharding', 'Idempotency', 'LSM-Tree', 'CQRS', 'etcd'],
 };
+
+/** 常见且语音识别已具备高准确率的通用技术词（全小写）。不自动推荐进术语表，避免稀释热词预算。 */
+export const COMMON_GLOSSARY_TERMS: ReadonlySet<string> = new Set([
+  'api', 'sql', 'json', 'http', 'https', 'git', 'linux', 'docker', 'python', 'java', 'go',
+  'c++', 'rust', 'redis', 'mysql', 'kafka', 'kubernetes', 'k8s', 'pytorch', 'llm', 'ai',
+  'ml', 'nlp', 'cv', 'cpu', 'gpu', 'web', 'app', 'url', 'html', 'css', 'js', 'ts', 'ui',
+  'ux', 'qa', 'jd', 'hr', 'agent', 'model', 'data', 'code', 'test', 'react', 'vue', 'node',
+  'spring', 'nginx', 'aws', 'gcp', 'sdk', 'cli', 'ide', 'ci', 'cd', 'os', 'db', 'rpc',
+  'tcp', 'udp', 'ip', 'dns', 'ssl', 'tls', 'jwt', 'oauth', 'rest', 'crud', 'saas', 'b2b',
+  'b2c', 'okr', 'kpi', 'pm', 'rd', 'fe', 'be', 'sre', 'devops', 'backend', 'frontend',
+  'fullstack', 'database', 'server', 'client', 'cloud', 'prompt', 'token', 'chat', 'bot',
+  'search', 'query', 'index', 'cache', 'queue', 'async', 'sync', 'thread', 'process',
+  'cluster', 'service', 'system', 'design', 'project', 'team', 'work', 'experience',
+  'interview', 'resume',
+]);
+
+/** 判断术语是否属于无需占热词槽位的常见通用词。 */
+export function isCommonGlossaryTerm(term: string): boolean {
+  return COMMON_GLOSSARY_TERMS.has(term.trim().toLowerCase());
+}
 
 /** 按字符而非 UTF-16 单元截断，保留多词术语内部空格。 */
 export function parseGlossaryInput(raw: string): string[] {

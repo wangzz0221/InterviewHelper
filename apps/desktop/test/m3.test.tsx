@@ -136,8 +136,7 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
   expect(api.createPackage).not.toHaveBeenCalled();
   change('领域术语', 'GRPO、grpo');
   click('添加术语');
-  fireEvent.click(screen.getByText(/高级：手动固定错词替换/));
-  click('添加热词');
+  expect(screen.queryByText(/高级：手动固定错词替换/)).toBeNull();
   fireEvent.click(screen.getByText(/编辑完整原始 JD/));
   change('原始 JD', '熟悉 RAG');
   click('资料与偏好');
@@ -575,12 +574,12 @@ it('概览随资料选择实时更新，跨搜索保留已选知识，撤销项�
   }
 });
 
-it('术语支持粘贴、回车、采纳建议、词包去重与高级折叠', async () => {
+it('术语支持粘贴、回车、采纳建议与词包去重，且不再展示高级错词入口', async () => {
   fixture();
   vi.mocked(window.shida.listPackages).mockResolvedValue([pack]);
   fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   const input = await screen.findByLabelText('领域术语');
-  expect(screen.getByText(/高级：手动固定错词替换/).closest('details')?.open).toBe(false);
+  expect(screen.queryByText(/高级：手动固定错词替换/)).toBeNull();
   fireEvent.paste(input, {clipboardData: {getData: () => 'GRPO、grpo，pytroch'}});
   expect(screen.getByText('领域术语 2 个')).toBeTruthy();
   click('采纳 PyTorch');
@@ -592,14 +591,14 @@ it('术语支持粘贴、回车、采纳建议、词包去重与高级折叠', a
   expect(button('移除术语 SQL')).toBeTruthy();
 });
 
-it('考点内筛选模拟题，单个与整批回填去重后随掌握状态保存', async () => {
+it('考点内筛选模拟题，过滤常见词并支持单个与整批回填保存', async () => {
   fixture();
   const api = window.shida;
-  const question = {qaId: 'a', question: '如何用 Redis？', intent: 'RAG', category: 'project' as const,
+  const question = {qaId: 'a', question: '如何用 vLLM？', intent: 'RAG', category: 'project' as const,
     referenceAnswer: '参考', mastered: false};
   vi.mocked(api.listPackages).mockResolvedValue([{...pack, glossary: [{term: 'rag'}],
     matrix: [{requirement: 'RAG', category: 'explicit', judgment: 'gap', actionAdvice: '实测',
-      evidenceSummary: 'KV Cache and redis', followUps: ['如何用 Redis？', '验证 QPS']}],
+      evidenceSummary: 'KV Cache and redis', followUps: ['如何用 vLLM？', '验证 QPS']}],
     predictedQuestions: [question, {...question, qaId: 'b', question: '旧题', mastered: true}]}]);
   vi.mocked(api.updatePackage).mockImplementation(async value => value);
   fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
@@ -607,16 +606,17 @@ it('考点内筛选模拟题，单个与整批回填去重后随掌握状态保�
   click('考点拆解与模拟练');
   const card = within(screen.getByRole('article'));
   expect(card.getByRole('heading', {name: 'RAG'})).toBeTruthy();
-  expect(card.getByText(/模拟题 · 如何用 Redis/)).toBeTruthy();
+  expect(card.getByText(/模拟题 · 如何用 vLLM/)).toBeTruthy();
   expect(card.getByText(/模拟题 · 旧题/)).toBeTruthy();
   click('仅看未掌握');
   expect(card.queryByText(/旧题/)).toBeNull();
-  click('+ Redis'); click('全部加入术语表');
+  expect(screen.queryByText('+ Redis')).toBeNull();
+  click('+ vLLM'); click('全部加入术语表');
   expect(screen.getByText('领域术语 4 个')).toBeTruthy();
   fireEvent.click(screen.getByLabelText('已掌握'));
   click('保存面试包');
   await screen.findByText('面试包已保存');
   const saved = vi.mocked(api.updatePackage).mock.calls[0][0];
-  expect(saved.glossary).toEqual([{term: 'rag'}, {term: 'Redis'}, {term: 'KV Cache'}, {term: 'QPS'}]);
+  expect(saved.glossary).toEqual([{term: 'rag'}, {term: 'vLLM'}, {term: 'KV Cache'}, {term: 'QPS'}]);
   expect(saved.predictedQuestions.every(q => q.mastered)).toBe(true);
 });

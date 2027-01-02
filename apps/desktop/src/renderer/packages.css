@@ -56,6 +56,29 @@
 .analysis-start div { flex: 1; }
 .analysis-start small { display: block; margin-top: 5px; line-height: 1.55; }
 .analysis-start button { flex: none; }
+/* 快速导入区：上方粘贴文本，下方左置紧凑上传按钮、右置 AI 一键提取。 */
+.pack-import { display: flex; flex-direction: column; gap: 8px; }
+.pack-import-shots { flex-wrap: wrap; gap: 6px; }
+.pack-import-shots button { padding: 3px 6px 3px 3px; font-size: 12px; }
+.pack-import-actions { align-items: center; gap: 8px; flex-wrap: wrap; }
+.pack-import-actions .spacer { flex: 1; }
+.pack-upload-btn {
+  position: relative; display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 10px; font-size: 13px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--card); color: inherit; cursor: pointer;
+  white-space: nowrap;
+}
+.pack-upload-btn:hover { background: var(--tint); }
+.pack-upload-btn:focus-within { border-color: var(--blue); outline: 1px solid var(--blue); }
+.pack-upload-btn input[type=file] {
+  position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden;
+  clip-path: inset(50%);
+}
+.pack-upload-btn.is-disabled { opacity: 0.55; cursor: not-allowed; }
+.pack-import-feedback {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted);
+}
 /* 窄窗改为横向选包，任何宽度都不让资料列表把底部操作挤出窗口。 */
 @media (max-width: 1000px) {
   .pack-page .pack-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); gap: 10px; }

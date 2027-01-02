@@ -16,8 +16,35 @@ _SYSTEM = (
     "禁止编造个人经历或补充未知事实。未知字段留空。提取 company 公司、role 岗位、"
     "level 级别、suggestedName 建议包名、jdSummary 300~500 字精简岗位画像、"
     "cleanJd 整理后的完整 JD、suggestedTerms 专业术语对象数组（term 和 note，"
-    "最多 80 条）、codeLanguage 默认语言，仅允许空串或 " + "、".join(_LANGUAGES)
+    "最多 30 条，仅提取语音识别容易听错的英文缩写、算法/论文/框架名或生僻专业术语，"
+    "如 GRPO、OPD、RLVR、trajectory、harness、vLLM、PagedAttention、MVCC、Raft；"
+    "严禁提取普通中文词语及 API、SQL、JSON、HTTP、Git、Linux、Docker、Python、Java、"
+    "Go、Redis、MySQL、Kafka、Kubernetes、PyTorch、AI、LLM、Agent 等常见通用词）、"
+    "codeLanguage 默认语言，仅允许空串或 " + "、".join(_LANGUAGES)
 )
+# 与前端 COMMON_GLOSSARY_TERMS 对齐，拦截模型偶发吐出的常见通用词。
+_COMMON_TERMS: frozenset[str] = frozenset({
+    "api", "sql", "json", "http", "https", "git", "linux", "docker", "python", "java", "go",
+    "c++", "rust", "redis", "mysql", "kafka", "kubernetes", "k8s", "pytorch", "llm", "ai",
+    "ml", "nlp", "cv", "cpu", "gpu", "web", "app", "url", "html", "css", "js", "ts", "ui",
+    "ux", "qa", "jd", "hr", "agent", "model", "data", "code", "test", "react", "vue", "node",
+    "spring", "nginx", "aws", "gcp", "sdk", "cli", "ide", "ci", "cd", "os", "db", "rpc",
+    "tcp", "udp", "ip", "dns", "ssl", "tls", "jwt", "oauth", "rest", "crud", "saas", "b2b",
+    "b2c", "okr", "kpi", "pm", "rd", "fe", "be", "sre", "devops", "backend", "frontend",
+    "fullstack", "database", "server", "client", "cloud", "prompt", "token", "chat", "bot",
+    "search", "query", "index", "cache", "queue", "async", "sync", "thread", "process",
+    "cluster", "service", "system", "design", "project", "team", "work", "experience",
+    "interview", "resume",
+})
+
+
+def _is_valuable_term(term: str) -> bool:
+    """过滤常见通用词与纯中文条目，保留值得占用热词预算的专业英文/缩写术语。"""
+    normalized = term.strip().lower()
+    if not normalized or normalized in _COMMON_TERMS:
+        return False
+    # 纯中文一般无需占用英文 ASR 热词槽位；生僻中文代号仍允许用户手动添加。
+    return bool(re.search(r"[A-Za-z]", normalized))
 
 
 class PackageExtractRequest(m.WireModel):
@@ -37,7 +64,7 @@ class ExtractedPackageDraft(m.WireModel):
     jd_summary: str = Field(default="", max_length=2000)
     clean_jd: str = Field(default="", max_length=32768)
     code_language: str = ""
-    suggested_terms: list[m.GlossaryTerm] = Field(default_factory=list, max_length=80)
+    suggested_terms: list[m.GlossaryTerm] = Field(default_factory=list, max_length=30)
 
 
 def _parse(body: str) -> ExtractedPackageDraft:
@@ -58,9 +85,11 @@ def _parse(body: str) -> ExtractedPackageDraft:
     if isinstance(items, list):
         for item in items:
             try:
-                terms.append(m.GlossaryTerm.model_validate(
+                term = m.GlossaryTerm.model_validate(
                     {"term": item} if isinstance(item, str) else item, strict=True
-                ))
+                )
+                if _is_valuable_term(term.term):
+                    terms.append(term)
             except ValidationError:
                 continue
     language = field("codeLanguage")
@@ -69,7 +98,7 @@ def _parse(body: str) -> ExtractedPackageDraft:
         suggested_name=field("suggestedName"), jd_summary=field("jdSummary", 2000),
         clean_jd=field("cleanJd", 32768),
         code_language=language if language in _LANGUAGES else "",
-        suggested_terms=m.PackageDraft.unique_terms(terms)[:80],
+        suggested_terms=m.PackageDraft.unique_terms(terms)[:30],
     )
 
 

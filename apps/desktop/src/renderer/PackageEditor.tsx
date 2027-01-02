@@ -55,7 +55,7 @@ function Glossary({pkg, patch}: EditorProps) {
     setRaw(fresh.slice(room).join('，'));
   }
   return <section className="inset">
-    <label>领域术语<textarea rows={2} value={raw} placeholder="用逗号、顿号、分号或换行分隔，点击添加"
+    <label>领域术语<textarea rows={2} value={raw} placeholder="输入易识别出错的英文缩写或专业术语（如 GRPO、trajectory、vLLM），逗号或换行分隔"
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) {
             e.preventDefault();
@@ -71,7 +71,7 @@ function Glossary({pkg, patch}: EditorProps) {
         onChange={e => setRaw(e.target.value)}/></label>
     <div className="row" style={{flexWrap: 'wrap'}}>
       <button onClick={() => add(parseGlossaryInput(raw))}>添加术语</button>
-      <small>{terms.length}/120 · 每条最多 64 字 · 随语音识别、回答和翻译发送</small>
+      <small>{terms.length}/120 · 建议仅填易听错的英文缩写和专业术语，常见词与普通中文无需添加</small>
       {Object.entries(glossaryPresets).map(([name, words]) =>
         <button key={name} onClick={() => add(parseGlossaryInput([raw, ...words].join(',')))}>
           + {name}</button>)}
@@ -112,19 +112,6 @@ export function PackageEditor({pkg, patch}: EditorProps) {
     <label>精简岗位画像<textarea rows={3} maxLength={2000} value={pkg.jdSummary ?? ''}
         onChange={e => patch({jdSummary: e.target.value})}/></label>
     <Glossary key={pkg.packageId} {...{pkg, patch}}/>
-    <details className="pack-option">
-      <summary>高级：手动固定错词替换（{pkg.hotwords.length} 条）</summary>
-      <small>仅保存完整规则</small>
-    {pkg.hotwords.map((rule, i) => <div className="row" key={i}>
-      {(['wrongTerm', 'rightTerm'] as const).map((key, j) =>
-        <label key={key}>{j ? '正确术语' : '错识别词'}<input value={rule[key]}
-            onChange={e => patch({hotwords: pkg.hotwords.map(r =>
-              r === rule ? {...r, [key]: e.target.value} : r)})}/></label>)}
-      <button onClick={() => patch({hotwords: pkg.hotwords.filter(r => r !== rule)})}>移除热词</button>
-    </div>)}
-    <button onClick={() => patch({hotwords: [...pkg.hotwords,
-      {wrongTerm: '', rightTerm: '', localOnly: true}]})}>添加热词</button>
-    </details>
     <details className="pack-option">
       <summary>查看 / 编辑完整原始 JD 文本（已收纳 {[...pkg.rawJd].length} 字）</summary>
     <label>原始 JD<textarea rows={3} value={pkg.rawJd} placeholder="粘贴岗位职责和招聘要求"
