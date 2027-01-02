@@ -22,7 +22,10 @@ function release(shots: Shot[]) {
   }
 }
 
-/** 直接绘制缩略图，避免放宽页面的图片来源策略或生成持久文件。 */
+const THUMB_W = 48;
+const THUMB_H = 36;
+
+/** 直接绘制统一小尺寸缩略图（居中裁剪铺满），避免放宽页面图片来源策略或生成持久文件。 */
 async function compress(file: File): Promise<Shot> {
   const bitmap = await createImageBitmap(file);
   try {
@@ -35,10 +38,14 @@ async function compress(file: File): Promise<Shot> {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const thumbnail = document.createElement('canvas');
-    thumbnail.width = 72;
-    thumbnail.height = 54;
-    const ratio = Math.min(72 / canvas.width, 54 / canvas.height);
-    thumbnail.getContext('2d')!.drawImage(canvas, 0, 0, canvas.width * ratio, canvas.height * ratio);
+    thumbnail.width = THUMB_W;
+    thumbnail.height = THUMB_H;
+    const cover = Math.max(THUMB_W / canvas.width, THUMB_H / canvas.height);
+    const sw = THUMB_W / cover;
+    const sh = THUMB_H / cover;
+    const sx = (canvas.width - sw) / 2;
+    const sy = (canvas.height - sh) / 2;
+    thumbnail.getContext('2d')!.drawImage(canvas, sx, sy, sw, sh, 0, 0, THUMB_W, THUMB_H);
     return {thumbnail, dataBase64: canvas.toDataURL('image/jpeg', 0.88).split(',')[1]};
   } finally {
     bitmap.close();
@@ -201,7 +208,7 @@ export function PackageImport({pkg, patch}: EditorProps) {
       {shots.map((shot, index) => <button type="button" key={index} disabled={busy}
           aria-label={'移除截图 ' + (index + 1)}
           onClick={() => updateShots(shots.filter(item => item !== shot))}>
-        <canvas width={72} height={54} ref={node => {
+        <canvas width={THUMB_W} height={THUMB_H} ref={node => {
           node?.getContext('2d')?.drawImage(shot.thumbnail, 0, 0);
         }}/> ×</button>)}
     </div>}
