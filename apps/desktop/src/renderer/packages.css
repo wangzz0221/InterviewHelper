@@ -35,7 +35,18 @@
 .pack-page .pack-body > label, .pack-page .pack-identity label { margin: 5px 0; }
 .pack-page .pack-body > label textarea { margin: 6px 0 10px; }
 .pack-body .pack-docs { border-block: 1px solid var(--line); padding: 9px 0 4px; margin: 10px 0; font-size: 14px; }
-.pack-docs .scroll { max-height: 142px; }
+.pack-docs .scroll { max-height: 280px; }
+.pack-docs h3 { margin: 10px 0 4px; font-size: 14px; }
+.pack-docs label { display: block; padding: 4px 0; }
+.pack-overview, .pack-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.pack-overview { padding: 12px 20px 6px; font-size: 13px; color: var(--muted); background: var(--tint); }
+.pack-overview strong { flex-basis: 100%; font-size: 16px; color: var(--blue); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pack-chips { margin-top: 8px; gap: 6px; }
+.pack-chips button { border-radius: 18px; }
+.pack-question { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pack-tabs, .analysis-start { flex-wrap: wrap; }
+.analysis-start div { min-width: 180px; }
+.pack-body button[aria-pressed=true] { color: var(--blue); background: var(--tint); }
 .pack-body input[type=checkbox] { margin: 0 7px 0 0; vertical-align: middle; }
 .pack-option { border-top: 1px solid var(--line); }
 .pack-body summary { padding: 8px 0; font-size: 14px; color: var(--blue); }

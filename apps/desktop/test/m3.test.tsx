@@ -136,20 +136,21 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
   expect(api.createPackage).not.toHaveBeenCalled();
   change('领域术语', 'GRPO、grpo');
   click('添加术语');
-  fireEvent.click(screen.getByText('回答偏好与热词纠错'));
-  fireEvent.click(screen.getByText(/高级固定替换/));
+  fireEvent.click(screen.getByText(/高级：手动固定错词替换/));
   click('添加热词');
-  change('默认触发模式', 'semi');
+  fireEvent.click(screen.getByText(/编辑完整原始 JD/));
   change('原始 JD', '熟悉 RAG');
+  click('资料与偏好');
+  change('默认触发模式', 'semi');
   fireEvent.click(screen.getByLabelText(/项目资料 · 项目手册/));
-  fireEvent.click(screen.getByText(/项目补充/));
+  fireEvent.click(screen.getByText(/补充项目卡/));
   click('添加项目卡');
   change('项目名', '检索评测');
   fireEvent.click(screen.getByText('团队分工与补充记录'));
   change('团队目标 / 项目整体工作', '上线');
   change('本人职责 / 我实际做过', '指标计算');
-  click('岗位分析');
-  click('AI 深度解析');
+  click('考点拆解与模拟练');
+  click('AI 深度拆解岗位考点 & 生成模拟题');
   await screen.findByText('仅知识非履历');
   expect(api.updatePackage).not.toHaveBeenCalled();
   expect(api.createPackage).toHaveBeenCalledWith(expect.objectContaining({
@@ -419,16 +420,16 @@ it('面试包的放弃和删除保留确认，AI 外发单次点击且不使用�
   fireEvent.click(screen.getByText('第二岗位')); click('确认放弃');
   expect(screen.getByLabelText<HTMLInputElement>('包名称').value).toBe('第二岗位');
   fireEvent.click(screen.getByText('通用面试'));
-  click('岗位分析'); await ready('AI 深度解析');
+  click('考点拆解与模拟练'); await ready('AI 深度拆解岗位考点 & 生成模拟题');
   expect(screen.getByText(/api.deepseek.com/)).toBeTruthy();
   expect(screen.queryByText('本地拆解匹配')).toBeNull();
   expect(api.analyzePackage).not.toHaveBeenCalled();
-  click('AI 深度解析');
+  click('AI 深度拆解岗位考点 & 生成模拟题');
   expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByText('AI 岗位分析已更新');
   expect(api.analyzePackage).toHaveBeenCalledWith({packageId: 'p', useLlm: true});
   vi.mocked(api.analyzePackage).mockResolvedValue({analysisSource: 'failed', analysisError: '回答服务限流'});
-  click('AI 深度解析');
+  click('AI 深度拆解岗位考点 & 生成模拟题');
   await screen.findByText(/回答服务限流。本次未更新分析/);
   expect(api.analyzePackage).toHaveBeenCalledTimes(2);
   click('删除岗位包');
@@ -447,11 +448,16 @@ it('一个自我介绍输入框兼容旧三稿，改名不丢稿，主动清空�
     ...value, versionId: 'v' + (value.revision + 1), revision: value.revision + 1,
   }));
   fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
+  fireEvent.click(await screen.findByRole('button', {name: '资料与偏好'}));
+  fireEvent.click(screen.getByText(/本岗专属自我介绍覆盖/));
+  expect(screen.getByText(/旧短稿/)).toBeTruthy();
+  expect(screen.getByText(/本岗已覆盖/)).toBeTruthy();
   expect((await screen.findByLabelText<HTMLTextAreaElement>('自我介绍')).value).toBe('旧长稿');
   expect(screen.getAllByLabelText(/自我介绍/)).toHaveLength(1);
-  change('公司', '示例公司'); click('保存面试包');
+  click('岗位与术语'); change('公司', '示例公司'); click('保存面试包');
   await screen.findByText('面试包已保存');
   expect(api.updatePackage).toHaveBeenCalledWith(expect.objectContaining({selfIntro}));
+  click('资料与偏好'); fireEvent.click(screen.getByText(/本岗专属自我介绍覆盖/));
   change('自我介绍', '我的单稿'); click('保存面试包');
   await screen.findByText('面试包已保存');
   expect(vi.mocked(api.updatePackage).mock.calls[1][0]).toMatchObject({
@@ -473,14 +479,15 @@ it('搜索、练习和侧栏导航共用一份草稿，取消离开不重置，�
   fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   await screen.findByLabelText('包名称');
   change('搜索面试包', '示例科技');
-  expect(screen.queryByText('通用面试')).toBeNull();
+  expect(within(screen.getByRole('group', {name: '岗位包列表'})).queryByText('通用面试')).toBeNull();
   expect(screen.getByText('目标岗位')).toBeTruthy();
+  click('资料与偏好'); fireEvent.click(screen.getByText(/本岗专属自我介绍覆盖/));
   change('自我介绍', '待保存内容');
-  click('模拟练习');
+  click('考点拆解与模拟练');
   fireEvent.click(screen.getByLabelText('已掌握'));
   click('知识库'); click('取消');
   expect(screen.getByText(/已掌握 1 \/ 1/)).toBeTruthy();
-  click('基本资料');
+  click('资料与偏好');
   expect(screen.getByDisplayValue('待保存内容')).toBeTruthy();
   click('知识库'); click('确认放弃');
   await ready('选择文件导入');
@@ -540,4 +547,77 @@ it('穿透工具栏改用热区内的循环按钮，按事件更新模式提示'
   click('翻译：关');
   expect(command.mock.calls.at(-1)?.[0]).toMatchObject({type: 'Translation.SetEnabled',
     payload: {enabled: true, targetLanguage: 'zh-CN'}});
+});
+
+it('概览随资料选择实时更新，跨搜索保留已选知识，撤销项不计入', async () => {
+  fixture();
+  const api = window.shida;
+  api.getGlobalSelfIntro = async () => ({selfIntro: '你好'});
+  vi.mocked(api.listPackages).mockResolvedValue([{...pack, documentVersionIds: ['k', 'x']}]);
+  vi.mocked(api.listDocuments).mockResolvedValue([doc,
+    {...doc, versionId: 'k', docKind: 'knowledge', title: '知识', parseStatus: 'hybrid_ready'},
+    {...doc, versionId: 'r', docKind: 'resume', title: '履历'},
+    {...doc, versionId: 'x', parseStatus: 'revoked'}]);
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
+  await screen.findByText('全局自我介绍：已填 2 字');
+  expect(screen.getByText('关联资料 1 份')).toBeTruthy();
+  expect(screen.getByText('考点：未拆')).toBeTruthy();
+  click('资料与偏好');
+  expect(screen.getByText(/默认使用全局通用稿/).closest('details')?.open).toBe(false);
+  expect(within(screen.getByRole('region', {name: '公共知识'})).getByText('混合就绪')).toBeTruthy();
+  change('搜索资料标题', '项目');
+  expect(screen.queryByText('履历')).toBeNull();
+  expect(screen.getByText('仅全文')).toBeTruthy();
+  click('一键勾选个人履历');
+  expect(screen.getByText('关联资料 3 份')).toBeTruthy();
+  change('搜索资料标题', '');
+  for (const name of ['简历 · 履历', '项目资料 · 项目手册', '公共知识 · 知识']) {
+    expect(screen.getByLabelText<HTMLInputElement>(name).checked).toBe(true);
+  }
+});
+
+it('术语支持粘贴、回车、采纳建议、词包去重与高级折叠', async () => {
+  fixture();
+  vi.mocked(window.shida.listPackages).mockResolvedValue([pack]);
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
+  const input = await screen.findByLabelText('领域术语');
+  expect(screen.getByText(/高级：手动固定错词替换/).closest('details')?.open).toBe(false);
+  fireEvent.paste(input, {clipboardData: {getData: () => 'GRPO、grpo，pytroch'}});
+  expect(screen.getByText('领域术语 2 个')).toBeTruthy();
+  click('采纳 PyTorch');
+  expect(button('移除术语 PyTorch')).toBeTruthy();
+  change('领域术语', 'SQL');
+  fireEvent.keyDown(input, {key: 'Enter'});
+  click('+ RL / 后训练');
+  expect(screen.getByText('领域术语 17 个')).toBeTruthy();
+  expect(button('移除术语 SQL')).toBeTruthy();
+});
+
+it('考点内筛选模拟题，单个与整批回填去重后随掌握状态保存', async () => {
+  fixture();
+  const api = window.shida;
+  const question = {qaId: 'a', question: '如何用 Redis？', intent: 'RAG', category: 'project' as const,
+    referenceAnswer: '参考', mastered: false};
+  vi.mocked(api.listPackages).mockResolvedValue([{...pack, glossary: [{term: 'rag'}],
+    matrix: [{requirement: 'RAG', category: 'explicit', judgment: 'gap', actionAdvice: '实测',
+      evidenceSummary: 'KV Cache and redis', followUps: ['如何用 Redis？', '验证 QPS']}],
+    predictedQuestions: [question, {...question, qaId: 'b', question: '旧题', mastered: true}]}]);
+  vi.mocked(api.updatePackage).mockImplementation(async value => value);
+  fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
+  await screen.findByText('考点：已拆 1 条');
+  click('考点拆解与模拟练');
+  const card = within(screen.getByRole('article'));
+  expect(card.getByRole('heading', {name: 'RAG'})).toBeTruthy();
+  expect(card.getByText(/模拟题 · 如何用 Redis/)).toBeTruthy();
+  expect(card.getByText(/模拟题 · 旧题/)).toBeTruthy();
+  click('仅看未掌握');
+  expect(card.queryByText(/旧题/)).toBeNull();
+  click('+ Redis'); click('全部加入术语表');
+  expect(screen.getByText('领域术语 4 个')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('已掌握'));
+  click('保存面试包');
+  await screen.findByText('面试包已保存');
+  const saved = vi.mocked(api.updatePackage).mock.calls[0][0];
+  expect(saved.glossary).toEqual([{term: 'rag'}, {term: 'Redis'}, {term: 'KV Cache'}, {term: 'QPS'}]);
+  expect(saved.predictedQuestions.every(q => q.mastered)).toBe(true);
 });

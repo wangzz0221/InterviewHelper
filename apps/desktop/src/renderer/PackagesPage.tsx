@@ -3,11 +3,11 @@ import {Copy, Plus, Search, Trash2} from 'lucide-react';
 import {useEffect, useImperativeHandle, useRef, useState, type Ref} from 'react';
 import type {DocumentSummary, InterviewPackage, LlmProviderStatus} from '@shida/contracts';
 import {useOperation} from './InterviewFields';
-import {PackageEditor} from './PackageEditor';
-import {Analysis, Practice} from './PackageStudy';
+import {PackageEditor, PackagePreferences} from './PackageEditor';
+import {PackageStudy} from './PackageStudy';
 import './packages.css';
 
-const tabs = ['基本资料', '岗位分析', '模拟练习'] as const;
+const tabs = ['岗位与术语', '资料与偏好', '考点拆解与模拟练'] as const;
 type Tab = typeof tabs[number];
 type Confirmation = {title: string; message: string; label: string; danger?: boolean; proceed: () => void};
 export interface PackageGuard {leave: (proceed: () => void) => void}
@@ -59,7 +59,8 @@ export function PackagesPage({prepare, ref, epoch}: {
   const [llm, service] = useState<LlmProviderStatus>();
   const [pkg, set] = useState<InterviewPackage>();
   const [prompt, ask] = useState<Confirmation>();
-  const [tab, show] = useState<Tab>('基本资料');
+  const [tab, show] = useState<Tab>('岗位与术语');
+  const [intro, setIntro] = useState('加载中…');
   const [filter, search] = useState('');
   const [loading, load] = useState(true);
   const {busy, run, message, setMessage} = useOperation();
@@ -72,6 +73,11 @@ export function PackagesPage({prepare, ref, epoch}: {
     if (!epoch) { load(false); return; }
     let current = true;
     load(true);
+    setIntro('加载中…');
+    void api.getGlobalSelfIntro().then(({selfIntro}) => {
+      const count = [...selfIntro.trim()].length;
+      if (current) setIntro(count ? '已填 ' + count + ' 字' : '未填');
+    }).catch(() => { if (current) setIntro('读取失败'); });
     void api.llmStatus().then(value => { if (current) service(value); })
         .catch(() => { if (current) service(undefined); });
     void Promise.all([api.listPackages(), api.listDocuments()]).then(([rows, documents]) => {
@@ -88,7 +94,7 @@ export function PackagesPage({prepare, ref, epoch}: {
 
   function select(next?: InterviewPackage) {
     set(next);
-    show('基本资料');
+    show('岗位与术语');
     setMessage('');
   }
   function accept(p: InterviewPackage) {
@@ -158,6 +164,13 @@ export function PackagesPage({prepare, ref, epoch}: {
       {!pkg ? <div className="empty"><h2>{loading ? '正在加载…' : '准备你的第一个岗位'}</h2>
         <p>{message || '新建面试包，关联简历并写下自我介绍。'}</p></div> :
       <section className="pack-detail">
+        <div className="pack-overview">
+          <strong>{pkg.name}</strong>
+          <span>关联资料 {docs.filter(d => pkg.documentVersionIds.includes(d.versionId)).length} 份</span>
+          <span>领域术语 {pkg.glossary?.length ?? 0} 个</span>
+          <span>全局自我介绍：{intro}{Object.values(pkg.selfIntro).some(s => s.trim()) && '（本岗已覆盖）'}</span>
+          <span>考点：{pkg.matrix.length ? '已拆 ' + pkg.matrix.length + ' 条' : '未拆'}</span>
+        </div>
         <div className="pack-tabs">
           {tabs.map(name => <button key={name} aria-pressed={tab === name}
               onClick={() => show(name)}>{name}</button>)}
@@ -166,7 +179,7 @@ export function PackagesPage({prepare, ref, epoch}: {
             <button data-tip="复制岗位包" aria-label="复制岗位包" disabled={!!invalid || !epoch}
                 onClick={() => void run(async () => {
                   const copy = await api.duplicatePackage((await save()).packageId);
-                  accept(copy); show('基本资料'); search('');
+                  accept(copy); show('岗位与术语'); search('');
                 })}><Copy/></button>
             <button className="danger" aria-label="删除岗位包" data-tip="删除岗位包" disabled={!epoch}
                 onClick={() => ask({
@@ -185,10 +198,10 @@ export function PackagesPage({prepare, ref, epoch}: {
           </>}
         </div>
         <div className="pack-body scroll" key={pkg.packageId + tab}>
-          {tab === '基本资料' && <PackageEditor {...{pkg, patch, docs}}/>}
-          {tab === '岗位分析' && <Analysis rows={pkg.matrix} llm={llm} busy={busy}
+          {tab === '岗位与术语' && <PackageEditor {...{pkg, patch}}/>}
+          {tab === '资料与偏好' && <PackagePreferences {...{pkg, patch, docs}}/>}
+          {tab === '考点拆解与模拟练' && <PackageStudy {...{pkg, patch}} llm={llm} busy={busy}
               valid={!!epoch && !invalid && !!pkg.rawJd.trim()} analyze={analyze}/>}
-          {tab === '模拟练习' && <Practice {...{pkg, patch}}/>}
         </div>
         <div className="pack-footer">
           <small role="status">{!epoch ? '服务离线，草稿保留在当前页' : busy ? '处理中…' :
