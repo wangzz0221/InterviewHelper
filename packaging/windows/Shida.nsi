@@ -7,20 +7,20 @@ Unicode true
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shida"
 !define NAME "拾答 Shida"
 Name "${NAME}"
-OutFile "..\..\release\Shida-Setup-v1.2-x64.exe"
+OutFile "..\..\release\Shida-Setup-v2.0-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Shida"
 InstallDirRegKey HKCU "${KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor zlib
-VIProductVersion "1.2.0.0"
+VIProductVersion "2.0.0.0"
 VIAddVersionKey "ProductName" "${NAME}"
-VIAddVersionKey "ProductVersion" "v1.2"
+VIAddVersionKey "ProductVersion" "v2.0"
 VIAddVersionKey "FileDescription" "拾答 Windows 安装程序"
-VIAddVersionKey "FileVersion" "1.2.0.0"
+VIAddVersionKey "FileVersion" "2.0.0.0"
 VIAddVersionKey "LegalCopyright" "Shida"
 
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "安装拾答 Shida v1.2"
+!define MUI_WELCOMEPAGE_TITLE "安装拾答 Shida v2.0"
 !define MUI_WELCOMEPAGE_TEXT "此安装程序将为当前 Windows 用户安装拾答及本地运行环境。$\r$\n$\r$\n请先从系统托盘退出旧版拾答。安装和卸载均保留已有的面试记录、资料和设置。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -86,7 +86,7 @@ Section "拾答"
   CreateShortcut "$SMPROGRAMS\拾答 Shida.lnk" "$INSTDIR\Shida.exe"
   CreateShortcut "$DESKTOP\拾答 Shida.lnk" "$INSTDIR\Shida.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "v1.2"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "v2.0"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\Shida.exe"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
