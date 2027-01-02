@@ -134,7 +134,11 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
   fireEvent.click(await screen.findByRole('button', {name: '面试包'}));
   await ready('新建岗位包'); click('新建岗位包');
   expect(api.createPackage).not.toHaveBeenCalled();
+  change('领域术语', 'GRPO、grpo');
+  click('添加术语');
   fireEvent.click(screen.getByText('回答偏好与热词纠错'));
+  fireEvent.click(screen.getByText(/高级固定替换/));
+  click('添加热词');
   change('默认触发模式', 'semi');
   change('原始 JD', '熟悉 RAG');
   fireEvent.click(screen.getByLabelText(/项目资料 · 项目手册/));
@@ -149,6 +153,7 @@ it('RAG-01/02 新建面试包、区分团队与个人、展示矩阵并把选包
   await screen.findByText('仅知识非履历');
   expect(api.updatePackage).not.toHaveBeenCalled();
   expect(api.createPackage).toHaveBeenCalledWith(expect.objectContaining({
+    glossary: [{term: 'GRPO'}], hotwords: [],
     rawJd: '熟悉 RAG', defaultTriggerMode: 'semi',
     documentVersionIds: ['v'], projectCards: [expect.objectContaining({teamWork: '上线', myRole: '指标计算'})],
   }));

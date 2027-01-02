@@ -1,5 +1,7 @@
 /** 只编辑当前面试包的草稿。授权勾选与外发确认分离，未保存内容不写入浏览器。 */
 import type {DocumentSummary, InterviewPackage, ProjectCard, SelfIntroDrafts} from '@shida/contracts';
+import {useState} from 'react';
+import {glossaryPresets, parseGlossaryInput, suggestTermSpelling} from '../glossaryPresets';
 import {languages} from './CaptureBar';
 import {kinds, ModeSelect} from './InterviewFields';
 import {StealthSelect} from './StealthSelect';
@@ -40,6 +42,39 @@ function Projects({pkg: {projectCards: cards}, patch}: EditorProps) {
   </details>;
 }
 
+function Glossary({pkg, patch}: EditorProps) {
+  const terms = pkg.glossary ?? [];
+  const [raw, setRaw] = useState('');
+  function add(words: string[]) {
+    const known = new Set(terms.map(item => item.term.toLowerCase()));
+    const fresh = words.filter(word => !known.has(word.toLowerCase()));
+    const room = 120 - terms.length;
+    if (fresh.length) patch({glossary: [...terms, ...fresh.slice(0, room).map(term => ({term}))]});
+    setRaw(fresh.slice(room).join('，'));
+  }
+  return <section className="inset">
+    <label>领域术语<textarea rows={2} value={raw} placeholder="用逗号、顿号、分号或换行分隔，点击添加"
+        onChange={e => setRaw(e.target.value)}/></label>
+    <div className="row" style={{flexWrap: 'wrap'}}>
+      <button onClick={() => add(parseGlossaryInput(raw))}>添加术语</button>
+      <small>{terms.length}/120 · 每条最多 64 字 · 随语音识别、回答和翻译发送</small>
+      {Object.entries(glossaryPresets).map(([name, words]) =>
+        <button key={name} onClick={() => add(parseGlossaryInput([raw, ...words].join(',')))}>
+          {name}</button>)}
+    </div>
+    <div className="row" style={{flexWrap: 'wrap'}}>
+      {terms.map(item => {
+        const hint = suggestTermSpelling(item.term);
+        return <span key={item.term}>
+          <button data-tip={item.note || '移除术语'} style={{borderRadius: 20}} aria-label={'移除术语 ' + item.term}
+              onClick={() => patch({glossary: terms.filter(t => t !== item)})}>{item.term} ×</button>
+          {hint && <small> 建议拼写 {hint}</small>}
+        </span>;
+      })}
+    </div>
+  </section>;
+}
+
 function Preferences({pkg, patch}: EditorProps) {
   return <details className="pack-option">
     <summary>回答偏好与热词纠错</summary>
@@ -53,6 +88,7 @@ function Preferences({pkg, patch}: EditorProps) {
     </div>
     <label>岗位专属提示词<textarea value={pkg.packagePrompt}
         onChange={e => patch({packagePrompt: e.target.value})}/></label>
+    <details><summary>高级固定替换（可选，仅保存完整规则）</summary>
     {pkg.hotwords.map((rule, i) => <div className="row" key={i}>
       {(['wrongTerm', 'rightTerm'] as const).map((key, j) =>
         <label key={key}>{j ? '正确术语' : '错识别词'}<input value={rule[key]}
@@ -62,6 +98,7 @@ function Preferences({pkg, patch}: EditorProps) {
     </div>)}
     <button onClick={() => patch({hotwords: [...pkg.hotwords,
       {wrongTerm: '', rightTerm: '', localOnly: true}]})}>添加热词</button>
+    </details>
   </details>;
 }
 
@@ -75,6 +112,7 @@ export function PackageEditor({pkg, patch, docs}: EditorProps & {docs: DocumentS
     </div>
     <label>原始 JD<textarea rows={3} value={pkg.rawJd} placeholder="粘贴岗位职责和招聘要求"
         onChange={e => patch({rawJd: e.target.value})}/></label>
+    <Glossary key={pkg.packageId} {...{pkg, patch}}/>
     <div className="pack-docs">
       <strong>关联资料</strong> <small>只检索勾选的资料 · 已选 {docs.filter(d =>
         linked.includes(d.versionId)).length} 份</small>

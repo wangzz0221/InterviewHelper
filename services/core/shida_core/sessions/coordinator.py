@@ -117,7 +117,7 @@ class SessionCoordinator:
                 info.trigger_mode,
                 scheduler.manual_busy(self.store.db, sid),
             )
-            self.translator.submit(segment)
+            self.translator.submit(segment, package)
 
     def _context(self) -> Context:
         """事务内读取同一代次，处理器不直接操作协程。"""
@@ -365,7 +365,8 @@ class SessionCoordinator:
             self.tracks.abort(source)
         if plan.start_track:
             assert sid
-            self.tracks.start(sid, plan.start_track, plan.track_mock)
+            package = self.packages.frozen(self.store.info(sid).package_version_id)
+            self.tracks.start(sid, plan.start_track, plan.track_mock, package)
         for tid in plan.cancel_tasks:
             self.live.discard(tid)
         self.scheduler.cancel(plan.cancel_tasks)

@@ -47,7 +47,6 @@ function newDraft(): InterviewPackage {
 function validation(pkg?: InterviewPackage) {
   if (!pkg || !pkg.name.trim()) return '请填写面试包名称';
   if (pkg.projectCards.some(card => !card.name.trim())) return '请补全项目名或移除空项目';
-  if (pkg.hotwords.some(rule => !rule.wrongTerm.trim() || !rule.rightTerm.trim())) return '请补全热词或移除空规则';
   return '';
 }
 
@@ -117,10 +116,11 @@ export function PackagesPage({prepare, ref, epoch}: {
     if (!pkg || invalid) throw new Error('面试包信息不完整');
     if (!dirty) return pkg;
     const documentVersionIds = pkg.documentVersionIds.filter(id => docs.some(d => d.versionId === id));
-    if (pkg.packageId) return accept(await api.updatePackage({...pkg, documentVersionIds}));
+    const hotwords = pkg.hotwords.filter(rule => rule.wrongTerm.trim() && rule.rightTerm.trim());
+    if (pkg.packageId) return accept(await api.updatePackage({...pkg, documentVersionIds, hotwords}));
     const {packageId, versionId, updatedAt, revision, ...draft} = pkg;
     search('');
-    return accept(await api.createPackage({...draft, documentVersionIds}));
+    return accept(await api.createPackage({...draft, documentVersionIds, hotwords}));
   }
   function analyze() {
     if (!llm?.configured || !pkg?.rawJd.trim()) return;

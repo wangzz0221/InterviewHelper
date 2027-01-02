@@ -1,6 +1,7 @@
 """双轨生命周期、回调隔离和时间轴。只有事件循环可以提交音轨变更。"""
 
 import asyncio
+import json
 import random
 import time
 from collections.abc import Callable
@@ -40,6 +41,7 @@ class _Run:
     sid: str
     state: m.TrackState
     mock: bool
+    keywords: list[str] = field(default_factory=list)
     task: asyncio.Task[None] | None = None
     capture: AudioSource | None = None
     adapter: AsrAdapter | None = None
@@ -126,9 +128,22 @@ class TrackManager:
         self.store.change_track(self.epoch(), sid, state, self._ms())
         return state
 
-    def start(self, sid: str, state: m.TrackState, mock: bool) -> None:
+    def start(
+        self, sid: str, state: m.TrackState, mock: bool,
+        package: m.InterviewPackage | None = None,
+    ) -> None:
         """提交后异步启动，避免设备或云端超时阻塞命令入口。"""
         run = _Run(sid, state, mock)
+        if package:
+            # 稳定排序保留同类词原顺序，按实际 JSON 转义字节预留数组分隔符。
+            terms = [item.term for item in package.glossary]
+            terms.sort(key=lambda term: not any(c.isascii() and c.isalpha() for c in term))
+            remaining = 4096
+            for term in terms[:120]:
+                cost = len(json.dumps(term)) + 2
+                if cost <= remaining:
+                    run.keywords.append(term)
+                    remaining -= cost
         self.active[state.source] = run
         run.task = asyncio.create_task(self._supervise(run))
         self._tasks.add(run.task)
@@ -329,11 +344,13 @@ class TrackManager:
             )
         )
         run.capture = capture
-        adapter = DoubaoRealtimeAsrAdapter(self.providers.asr)
+        adapter = DoubaoRealtimeAsrAdapter(self.providers.asr, keywords=run.keywords)
         run.adapter = adapter
         tasks: list[asyncio.Task[None]] = []
         try:
             await adapter.open()
+            if adapter.keywords_degraded:
+                run.keywords.clear()
             run.gaps.clear()
             try:
                 async with asyncio.timeout(5):

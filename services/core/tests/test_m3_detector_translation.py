@@ -336,8 +336,12 @@ def test_que03_mode_barrier(client: TestClient) -> None:
     ]
 
 
-def test_trn01_new_system_only(client: TestClient, sid: str) -> None:
-    """翻译默认关，打开不补旧句，不翻麦克风，译文即便为问句也不再判题。"""
+def test_trn01_new_system_only(client: TestClient) -> None:
+    """翻译仅用冻结术语，打开不补旧句，不翻麦克风，译文不再判题。"""
+    package = client.post("/v1/packages", json={
+        "glossary": [{"term": "GR\nPO", "note": "禁止外发备注"}],
+    }).json()
+    sid = send(client, "Session.Start", payload={"packageId": package["packageId"]})["sessionId"]
     requests = install(
         client,
         lambda _: httpx.Response(
@@ -364,6 +368,8 @@ def test_trn01_new_system_only(client: TestClient, sid: str) -> None:
     )
     assert len(requests) == 1 and requests[0]["model"] == "translation-only"
     assert requests[0]["messages"][1]["content"] == "新定稿"
+    prompt = requests[0]["messages"][0]["content"]
+    assert "GRPO" in prompt and "禁止外发备注" not in prompt
     core = client.app.state.core
     events = client.portal.call(core.store.replay, sid, 0, core.epoch)
     assert [e.root.type for e in events].count("Transcript.Translated") == 1

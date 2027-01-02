@@ -1715,6 +1715,29 @@
       ],
       "title": "EventEnvelope"
     },
+    "GlossaryTerm": {
+      "additionalProperties": false,
+      "description": "术语和备注均为单行数据，清理后再执行长度校验。",
+      "properties": {
+        "term": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Term",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "term"
+      ],
+      "title": "GlossaryTerm",
+      "type": "object"
+    },
     "GrantCommand": {
       "additionalProperties": false,
       "description": "当前代次内授予或撤销权限。",
@@ -1876,6 +1899,20 @@
           "default": "",
           "title": "Rawjd",
           "type": "string"
+        },
+        "jdSummary": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Jdsummary",
+          "type": "string"
+        },
+        "glossary": {
+          "items": {
+            "$ref": "#/$defs/GlossaryTerm"
+          },
+          "maxItems": 120,
+          "title": "Glossary",
+          "type": "array"
         },
         "defaultTriggerMode": {
           "default": "auto",

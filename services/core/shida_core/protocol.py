@@ -77,6 +77,7 @@ def schema() -> dict:
             key
             for key, spec in definition["properties"].items()
             if spec.get("default", True) is not None
+            and not (name == "InterviewPackage" and key in {"glossary", "jdSummary"})
         ]
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

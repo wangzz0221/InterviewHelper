@@ -1,9 +1,11 @@
 """跨进程协议模型；由这些模型生成共享 JSON Schema，禁止静默忽略未知参数。"""
 
 from enum import StrEnum
+from unicodedata import category
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
+from pydantic import field_validator
 from pydantic.alias_generators import to_camel
 
 PROTOCOL_VERSION: Final = "1.0"
@@ -377,6 +379,23 @@ class HotwordRule(WireModel):
     local_only: bool = True
 
 
+class GlossaryTerm(WireModel):
+    """术语和备注均为单行数据，清理后再执行长度校验。"""
+
+    term: str = Field(min_length=1, max_length=64)
+    note: str = Field(default="", max_length=128)
+
+    @field_validator("term", "note", mode="before")
+    @classmethod
+    def clean(cls, value: object) -> object:
+        """移除控制字符及 Unicode 换行符，避免改变提示词结构。"""
+        if not isinstance(value, str):
+            return value
+        return "".join(
+            c for c in value if category(c) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        ).strip()
+
+
 class PackageDraft(WireModel):
     """可编辑内容，标识和修订号由单写者分配。"""
 
@@ -385,6 +404,8 @@ class PackageDraft(WireModel):
     role: str = ""
     level: str = ""
     raw_jd: str = ""
+    jd_summary: str = Field(default="", max_length=2000)
+    glossary: list[GlossaryTerm] = Field(default_factory=list, max_length=120)
     default_trigger_mode: TriggerMode = "auto"
     code_language: str = ""
     document_version_ids: list[Identifier] = Field(default_factory=list)
@@ -394,6 +415,15 @@ class PackageDraft(WireModel):
     predicted_questions: list[PredictedQa] = Field(default_factory=list)
     hotwords: list[HotwordRule] = Field(default_factory=list)
     package_prompt: str = ""
+
+    @field_validator("glossary")
+    @classmethod
+    def unique_terms(cls, terms: list[GlossaryTerm]) -> list[GlossaryTerm]:
+        """保存与冻结包读取共用首次出现的拼写和备注。"""
+        unique: dict[str, GlossaryTerm] = {}
+        for item in terms:
+            unique.setdefault(item.term.casefold(), item)
+        return list(unique.values())
 
 
 class InterviewPackage(PackageDraft):

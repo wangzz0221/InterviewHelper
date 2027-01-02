@@ -5,7 +5,7 @@ import base64
 import json
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -159,7 +159,9 @@ class _DirectConnect(connect):
 class DoubaoRealtimeAsrAdapter(AsrAdapter):
     """建连、确认、双向流以及尾句确认严格按协议推进。"""
 
-    def __init__(self, config: AsrConfig) -> None:
+    def __init__(self, config: AsrConfig, keywords: Sequence[str] = ()) -> None:
+        self._keywords = list(keywords)
+        self.keywords_degraded = False
         self._config = config
         self._socket: ClientConnection | None = None
         self._ready = False
@@ -184,11 +186,25 @@ class DoubaoRealtimeAsrAdapter(AsrAdapter):
             raise AsrError("protocol")
         if data.get("type") in ("error", "session.failed", _PREFIX + "failed"):
             error = data.get("error") or {}
+            if not isinstance(error, dict):
+                raise AsrError("protocol")
             raise AsrError(str(error.get("code") or error.get("type")))
         return data
 
     async def open(self) -> None:
-        """使用真实 2.0 嵌套字段；握手和创建确认共用一个超时预算。"""
+        """仅创建阶段的协议拒绝允许一次无词重连，不重试鉴权或配额错误。"""
+        try:
+            await self._create()
+        except AsrError as exc:
+            if not self._keywords or exc.category != "protocol" or self._socket is None:
+                raise
+            self._keywords.clear()
+            self.keywords_degraded = True
+            await self.close()
+            await self._create()
+
+    async def _create(self) -> None:
+        """每次握手和创建确认共用一个超时预算。"""
         try:
             async with asyncio.timeout(10):
                 self._socket = await _DirectConnect(
@@ -213,7 +229,10 @@ class DoubaoRealtimeAsrAdapter(AsrAdapter):
                         "audio": {
                             "input": {
                                 "format": {"type": "pcm", "rate": RATE},
-                                "transcription": {"model": self._config.model},
+                                "transcription": {
+                                    "model": self._config.model,
+                                    **({"keywords": self._keywords} if self._keywords else {}),
+                                },
                                 "turn_detection": turn_detection,
                             }
                         },

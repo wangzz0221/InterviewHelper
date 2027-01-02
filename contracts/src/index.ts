@@ -167,7 +167,14 @@ export interface HotwordRule {
   localOnly: boolean;
 }
 
+export interface GlossaryTerm {
+  term: string;
+  note?: string;
+}
+
 export interface InterviewPackage {
+  glossary?: GlossaryTerm[];
+  jdSummary?: string;
   packageId: string;
   versionId: string;
   revision: number;
