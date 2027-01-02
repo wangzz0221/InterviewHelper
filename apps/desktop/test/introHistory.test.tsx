@@ -37,6 +37,7 @@ it('精简工作台在原窗口阅读稿件，调字号和回顶期间仍接收�
       .mockResolvedValue({text: '**我的经历**', source: 'package'});
   await screen.findByLabelText('手动提问');
   click('精简');
+  expect(screen.getByRole('button', {name: '自我介绍'}).textContent).toContain('自我介绍');
   click('自我介绍');
   const dialog = screen.getByRole('dialog', {name: '自我介绍'});
   expect(view.container.querySelector('.workspace.compact')?.contains(dialog)).toBe(true);
@@ -78,4 +79,17 @@ it('首页按面试包名筛选，行内仅保留详情和删除，勾选后仍�
   fireEvent.click(table.getByLabelText(/选择 平台开发/));
   expect(screen.getByText('批量导出 MD（1）')).toBeTruthy();
   expect(screen.getByText('批量导出 JSON（1）')).toBeTruthy();
+});
+
+it('面试准备页隐藏模型显示、展示系统默认回答规则并将预检结果放入底栏', async () => {
+  fixture();
+  fireEvent.click(await screen.findByText('去面试准备'));
+  await screen.findByText('系统默认规则（留空即生效）');
+  expect(screen.getByText('默认中文作答')).toBeTruthy();
+  expect(screen.getByText('先给 80–160 字口语化短答结论再展开')).toBeTruthy();
+  expect(screen.queryByText(/视觉模型：/)).toBeNull();
+  expect(screen.queryByText(/回答模型：/)).toBeNull();
+  const footer = within(screen.getByRole('contentinfo'));
+  expect(footer.getByText('预检结果')).toBeTruthy();
+  expect(footer.getByText('仅文字练习')).toBeTruthy();
 });

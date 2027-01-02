@@ -1,6 +1,5 @@
 /** 预检只陈述本场已实现的能力，不把占位轨道或保护请求描述成可用保障。 */
 import {LlmSettings} from './LlmSettings';
-import {providerName} from '../modelPresets';
 import {DisplayPicker, useCapture} from './CaptureBar';
 import {ModeSelect, retrieval} from './InterviewFields';
 import type {InterviewPackage, EmbeddingProviderStatus, LlmProviderStatus, TriggerMode} from '@shida/contracts';
@@ -115,10 +114,6 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
             <label>本场问答模式<ModeSelect value={triggerMode} disabled={loading || busy}
                 change={value => { mode(value); setCheck(undefined); }}/></label>
             <label>截图目标屏<DisplayPicker {...capture} detailed/></label>
-            <small>{vision?.configured ? '视觉模型：' + providerName(vision) + ' · ' + vision.model :
-              '未配置视觉模型'}</small>
-            <p>{llm?.configured ? '回答模型：' + providerName(llm) + ' · ' + llm.model :
-              llm ? '未配置回答模型' : '回答模型状态待确认'}</p>
             {!packageId && live.length > 0 && <label className="check">
               <input type="checkbox" checked={useAllDocs} disabled={busy || loading}
                   onChange={e => { allowAll(e.target.checked); setCheck(undefined); }}/>
@@ -132,7 +127,7 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
           </div>
         </article>
       </div>
-      {online && <><Preferences/><GlobalIntro/></>}
+      {online && <div className="pair prep-secondary"><GlobalIntro/><Preferences/></div>}
       <div className="preflight-strip">
         <div className="scope-line">
           <strong><ShieldCheck/>本场数据边界</strong>
@@ -145,23 +140,25 @@ export function Preparation({online, onStart, settings, initialPackageId = ''}: 
               {audio.provider?.configured && <span>转写音频 → {new URL(audio.provider.endpoint).host}</span>}
             </span>}
         </div>
-        <div className="check-line" aria-live="polite">
-          <strong><CheckCircle2/>预检结果</strong>
-          {!online ? <span role="alert">本机服务未连接，暂不能开始面试。</span> : check ? <>
-            <span className={check.blockers.length ? 'danger' : 'success'}>
-              阻断项：{check.blockers.join('、') || '无'}</span>
-            {!!check.warnings.length && <span className="warning">警告：{check.warnings.join('、')}</span>}
-            <details><summary>查看能力与音轨</summary>
-              <p>可用能力：{capabilities(check.capabilities)}</p>
-              <p>本场音轨：{audio.plan.map(item => item.source === 'mic' ? '本人麦克风' : '系统声')
-                  .join('、') || '仅文字'} · {audio.provider?.configured ? 'ASR 已配置' : '语音不可用'}</p>
-            </details>
-          </> : <span>开始前请先运行预检。</span>}
-          {error && <span role="alert">{error}</span>}
-        </div>
       </div>
     </div>
-    <footer className="row"><small>{audio.plan.length ? audio.plan.length + ' 路音频外发' : '仅文字练习'}</small><div className="spacer"/>
+    <footer className="row">
+      <div className="footer-check" aria-live="polite">
+        <small className="audio-badge">{audio.plan.length ? audio.plan.length + ' 路音频外发' : '仅文字练习'}</small>
+        <strong><CheckCircle2/>预检结果</strong>
+        {!online ? <span role="alert">本机服务未连接，暂不能开始面试。</span> : check ? <>
+          <span className={check.blockers.length ? 'danger' : 'success'}>
+            阻断项：{check.blockers.join('、') || '无'}</span>
+          {!!check.warnings.length && <span className="warning">警告：{check.warnings.join('、')}</span>}
+          <details><summary>查看能力与音轨</summary>
+            <p>可用能力：{capabilities(check.capabilities)}</p>
+            <p>本场音轨：{audio.plan.map(item => item.source === 'mic' ? '本人麦克风' : '系统声')
+                .join('、') || '仅文字'} · {audio.provider?.configured ? 'ASR 已配置' : '语音不可用'}</p>
+          </details>
+        </> : <span>开始前请先运行预检。</span>}
+        {error && <span role="alert">{error}</span>}
+      </div>
+      <div className="spacer"/>
       <button disabled={!online || busy || loading || (!!packageId && !selected) || audio.loading} onClick={() => void run(false)}><CheckCircle2/>运行预检</button>
       <button className="primary" disabled={!online || busy || loading || (!!packageId && !selected) || audio.loading || !check || !!check.blockers.length}
           onClick={() => void run(true)}><Play/>开始面试</button>

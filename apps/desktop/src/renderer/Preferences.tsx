@@ -20,7 +20,7 @@ export function GlobalIntro() {
     <h2>全局自我介绍</h2>
     <small>本场面试包有专属稿时优先使用专属稿。支持 Markdown。</small>
     <fieldset disabled={busy || saved === undefined}>
-      <textarea rows={10} aria-label="自我介绍正文" value={text}
+      <textarea rows={5} aria-label="自我介绍正文" value={text}
           onChange={event => { edit(event.target.value); setMessage(''); }}/>
       <div className="row preference-actions">
         <button className="primary" disabled={saved === text} onClick={() => void run(async () => {
@@ -62,10 +62,18 @@ export function Preferences() {
   return <article className="panel m3 preferences" aria-label="回答偏好">
     <h2>回答偏好</h2>
     {saved && <fieldset disabled={busy}>
+      <div className="pref-defaults">
+        <small><strong>系统默认规则（留空即生效）</strong></small>
+        <ul>
+          <li>默认中文作答</li>
+          {saved.shortSummaryFirst && <li>先给 80–160 字口语化短答结论再展开</li>}
+          <li>严格基于已授权履历与证据，不虚构经历与实测数字，结合本场领域术语容错</li>
+        </ul>
+      </div>
       <textarea
         aria-label="全局偏好"
-        rows={4}
-        placeholder="输入希望 AI 遵守的回答要求（例如：口语自然、控制在 200 字以内、用英文回答）"
+        rows={3}
+        placeholder="补充额外要求，会叠加或覆盖默认表达（例如：用英文回答、控制在 200 字以内、直接给要点）"
         value={text}
         onChange={event => {
           setText(event.target.value);

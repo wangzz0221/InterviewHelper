@@ -223,9 +223,10 @@ it('VIS-03 准备页展示自定义服务名，开场无需手动授权', async 
   vi.mocked(api.visionStatus).mockResolvedValue({...await api.visionStatus(), configured: true,
     preset: 'custom', customName: 'SiliconFlow'});
   fireEvent.click(await screen.findByText('去面试准备'));
-  await screen.findByText(/视觉模型：SiliconFlow/);
-  expect(screen.queryByLabelText('本场允许截图外发至视觉模型')).toBeNull();
   await waitFor(() => expect(button('运行预检').matches(':disabled')).toBe(false));
+  expect(screen.queryByText(/视觉模型：/)).toBeNull();
+  expect(screen.queryByText(/回答模型：/)).toBeNull();
+  expect(screen.queryByLabelText('本场允许截图外发至视觉模型')).toBeNull();
   click('运行预检');
   await waitFor(() => expect(button('开始面试').matches(':disabled')).toBe(false));
   click('开始面试');

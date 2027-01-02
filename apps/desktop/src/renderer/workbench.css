@@ -52,9 +52,6 @@
 .intro-reader .av-body { line-height: 1.9; }
 .compact .intro-reader > .row { padding: 4px 8px; gap: 4px; }
 .compact .intro-reader button { padding: 4px 8px; font-size: 13px; }
-@media (max-width: 1300px) {
-  .toolbar button[aria-label="自我介绍"] span { display: none; }
-}
 .workspace aside {
   display: flex; flex-direction: column; align-items: stretch;
   min-height: 0; overflow: auto; background: var(--sidebar); padding: 16px;
@@ -136,7 +133,7 @@
   .toolbar .pass-note { display: none; }
 }
 @media (max-width: 1120px) {
-  .toolbar button span { display: none; }
+  .toolbar button:not([aria-label="自我介绍"]) span { display: none; }
   .toolbar .appearance label span { display: none; }
 }
 @media (max-width: 820px) {
